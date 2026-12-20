@@ -114,6 +114,20 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   padding:10px 10px; font-size:14px; font-family:inherit; max-width:210px; min-height:44px;}
 .recog-line{font-size:16px; letter-spacing:.5px; line-height:1.7;}
 .recog-line .rlab{display:inline-block; width:74px; color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.3px; vertical-align:1px;}
+.seg{display:flex; gap:6px; margin-bottom:10px;}
+.seg button{flex:1; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel2);
+  color:var(--dim); font-family:inherit; font-size:14px; cursor:pointer;}
+.seg button.on{background:var(--accent); color:#06111f; border-color:var(--accent); font-weight:700;}
+.ah-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:8px;}
+.ah-card{border:1px solid var(--line); border-left:5px solid var(--line); border-radius:12px; background:var(--panel2);
+  padding:8px 10px; cursor:pointer;}
+.ah-card.c0{border-left-color:var(--c0);} .ah-card.c1{border-left-color:var(--c1);}
+.ah-card.c2{border-left-color:var(--c2);} .ah-card.c3{border-left-color:var(--c3);}
+.ah-head{display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:14px;}
+.ah-head .pchip{width:12px; height:12px; border-radius:50%; flex:0 0 auto;}
+.ah-line{display:flex; align-items:center; gap:4px; flex-wrap:wrap; min-height:32px;}
+.ah-line .rlab{width:50px; flex:0 0 auto; font-size:10px; text-transform:uppercase; color:var(--dim); letter-spacing:.3px;}
+.ah-line .card.inline{padding:3px 6px; font-size:14px; min-width:0;}
 .recog-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:8px;}
 .recog-card{border:1px solid var(--line); border-left:5px solid var(--line); border-radius:12px; background:var(--panel2); padding:9px 11px; min-width:0;}
 .recog-head{display:flex; gap:8px; justify-content:space-between; align-items:center;}
@@ -150,6 +164,12 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <section id="view-deal">
     <div class="players" id="players-row"></div>
 
+    <div class="seg" id="deal-seg">
+      <button data-mode="input" class="on">Ввод карт</button>
+      <button data-mode="all">Все расклады</button>
+    </div>
+
+    <div id="deal-input">
     <div class="lines" id="lines">
       <div class="line-block" data-line="top">
         <div class="line-head"><div class="line-title">Верх · 3 карты</div><div class="line-combo" id="combo-top"></div></div>
@@ -173,6 +193,12 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         <span class="muted" id="deck-hint">тап по карте — добавить в активную линию</span>
       </div>
       <div class="deck" id="deck"></div>
+    </div>
+    </div><!-- /deal-input -->
+
+    <div id="deal-all" class="hidden">
+      <div class="ah-grid" id="all-hands"></div>
+      <p class="muted" style="text-align:center; margin:10px 0 0;">Тап по карте — убрать её; тап по карточке игрока — перейти к вводу этого игрока.</p>
     </div>
 
     <div class="footer-bar">
@@ -471,8 +497,63 @@ function firstEmptyLine(h){
   return 'top';
 }
 
+let dealMode = 'input';
+
+function updateCalcBtn(){
+  const allFull = state.cur.hands.every(h2 => h2.top.length === 3 && h2.mid.length === 5 && h2.bot.length === 5);
+  $('btn-calc').disabled = !allFull;
+  const n = state.cur.hands.reduce((s, h2) => s + h2.top.length + h2.mid.length + h2.bot.length, 0);
+  $('btn-calc').textContent = allFull ? 'Рассчитать раздачу' : 'Рассчитать раздачу (' + n + '/52)';
+}
+
+function renderAllHands(){
+  const box = $('all-hands');
+  box.innerHTML = '';
+  for (let i = 0; i < 4; i++){
+    const h = state.cur.hands[i];
+    const ev = evalHand(h);
+    const n = h.top.length + h.mid.length + h.bot.length;
+    const card = el('div', 'ah-card c' + i);
+    let badge = '<span class="muted">' + n + '/13</span>';
+    if (ev.complete) badge = ev.valid ? '<span class="badge ok">роялти ' + ev.royal + '</span>'
+                                       : '<span class="badge bad">ФОЛ</span>';
+    card.innerHTML = '<div class="ah-head"><span class="pchip" style="background:' + COLORS[i] + '"></span><b>' +
+      escapeHtml(state.names[i]) + '</b> ' + badge + '</div>';
+    ['top', 'mid', 'bot'].forEach(ln => {
+      const row = el('div', 'ah-line');
+      const lab = el('span', 'rlab', { top: 'верх', mid: 'средняя', bot: 'низ' }[ln]);
+      row.appendChild(lab);
+      sortCards(h[ln]).forEach(c => {
+        const b = el('button', 'card inline' + (isRed(c) ? ' red' : ''), cardHtml(c));
+        b.onclick = (e) => {
+          e.stopPropagation();
+          const k = h[ln].indexOf(c);
+          if (k >= 0) h[ln].splice(k, 1);
+          save(); renderDeal();
+        };
+        row.appendChild(b);
+      });
+      card.appendChild(row);
+    });
+    card.onclick = () => {
+      state.cur.active = i; state.cur.line = firstEmptyLine(h);
+      dealMode = 'input'; save(); renderDeal();
+    };
+    box.appendChild(card);
+  }
+}
+
 function renderDeal(){
   renderPlayersRow();
+  const allView = dealMode === 'all';
+  $('deal-input').classList.toggle('hidden', allView);
+  $('deal-all').classList.toggle('hidden', !allView);
+  document.querySelectorAll('#deal-seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === dealMode));
+  if (allView){
+    renderAllHands();
+    updateCalcBtn();
+    return;
+  }
   const h = activeHand();
   const ev = evalHand(h);
 
@@ -525,10 +606,7 @@ function renderDeal(){
   }
 
   renderDeck();
-  const allFull = state.cur.hands.every(h2 => h2.top.length === 3 && h2.mid.length === 5 && h2.bot.length === 5);
-  $('btn-calc').disabled = !allFull;
-  $('btn-calc').textContent = allFull ? 'Рассчитать раздачу' : 'Рассчитать раздачу (' +
-    state.cur.hands.reduce((s, h2) => s + h2.top.length + h2.mid.length + h2.bot.length, 0) + '/52)';
+  updateCalcBtn();
 }
 
 function renderDeck(){
@@ -887,6 +965,7 @@ function showRecognized(d){
     });
     state.cur.active = who[0];
     state.cur.line = 'top';
+    dealMode = 'all';
     save(); closeModal(); switchView('deal'); renderDeal();
     window.scrollTo({top:0});
   };
@@ -925,6 +1004,7 @@ function switchView(v){
   window.scrollTo({top:0});
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
+document.querySelectorAll('#deal-seg button').forEach(b => b.onclick = () => { dealMode = b.dataset.mode; renderDeal(); });
 
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
