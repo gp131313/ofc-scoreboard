@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10141c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>OFC — ведение серии</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{
+  --bg:#10141c; --panel:#18202c; --panel2:#1f2836; --line:#2c3748; --txt:#e8edf5; --dim:#8b98ad;
+  --c0:#e8b32a; --c1:#3a7bd5; --c2:#e8e8e8; --c3:#d64545;
+  --ok:#4caf50; --bad:#e05a5a; --accent:#4f9cf9;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+html,body{margin:0; padding:0; background:var(--bg); color:var(--txt);
+  font-family:"DejaVu Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-user-select:none; user-select:none; touch-action:manipulation;}
+body{min-height:100vh; padding-bottom:env(safe-area-inset-bottom);}
+.top{position:sticky; top:0; z-index:10; background:rgba(16,20,28,.96); border-bottom:1px solid var(--line);
+  padding:8px 12px 0; backdrop-filter:blur(6px);}
+.top h1{font-size:18px; margin:0 0 6px; letter-spacing:.4px;}
+.tabs{display:flex; gap:6px;}
+.tab{flex:1; padding:10px 6px; border:none; border-radius:10px 10px 0 0; background:transparent; color:var(--dim);
+  font-size:15px; font-weight:600; cursor:pointer;}
+.tab.on{background:var(--panel); color:var(--txt);}
+main{padding:12px; max-width:1200px; margin:0 auto;}
+.hidden{display:none !important;}
+.row{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+.grow{flex:1;}
+.muted{color:var(--dim); font-size:13px;}
+button{font-family:inherit;}
+.btn{border:1px solid var(--line); background:var(--panel2); color:var(--txt); border-radius:12px;
+  padding:12px 16px; font-size:15px; font-weight:600; cursor:pointer;}
+.btn:active{filter:brightness(1.25);}
+.btn.primary{background:var(--accent); border-color:var(--accent); color:#08111e;}
+.btn.warn{background:#3a2323; border-color:#6b3030; color:#ffb3b3;}
+.btn:disabled{opacity:.38; cursor:default;}
+/* игроки */
+.players{display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:10px;}
+.pcard{border:1px solid var(--line); background:var(--panel); border-radius:12px; padding:8px 6px; cursor:pointer;
+  text-align:center; position:relative;}
+.pcard.on{border-color:var(--accent); box-shadow:0 0 0 2px rgba(79,156,249,.35);}
+.pchip{width:22px; height:22px; border-radius:50%; margin:0 auto 4px; border:2px solid rgba(0,0,0,.35);}
+.pname{font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.pcount{font-size:12px; color:var(--dim); margin-top:2px;}
+.pcount.done{color:var(--ok); font-weight:700;}
+/* линии */
+.lines{display:flex; flex-direction:column; gap:8px; margin-bottom:10px;}
+.line-block{border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:8px;}
+.line-block.active{border-color:var(--accent); background:var(--panel2);}
+.line-head{display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;}
+.line-title{font-size:14px; font-weight:700;}
+.line-combo{font-size:13px; color:var(--dim);}
+.slots{display:flex; gap:6px; flex-wrap:wrap; min-height:72px; align-items:center;}
+.slot-empty{width:48px; height:68px; border-radius:8px; border:2px dashed #3a475c; display:flex; align-items:center;
+  justify-content:center; color:#4a5a72; font-size:13px;}
+/* карты */
+.card{width:48px; height:68px; border-radius:8px; border:none; background:#f6f7f9; color:#111; font-weight:700;
+  font-size:17px; display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.05;
+  cursor:pointer; padding:0; flex:0 0 auto; box-shadow:0 1px 2px rgba(0,0,0,.4);}
+.card .s{font-size:15px;}
+.card.red{color:#c62828;}
+.card.used{opacity:.25; }
+.card.mine{outline:2px solid #7fd487; background:#d8efdc;}
+.card .r10{font-size:.84em; letter-spacing:-.6px;}
+.card.inline{width:54px; height:78px; font-size:19px;}
+.card.inline .s{font-size:16px;}
+.deck{display:grid; grid-template-columns:repeat(13,1fr); gap:5px; margin-top:6px;}
+.deck .card{width:auto; height:auto; aspect-ratio:48/68; font-size:clamp(11px,1.7vw,17px);}
+.deck .card .s{font-size:clamp(10px,1.5vw,15px);}
+/* статус */
+.status{margin:8px 0; padding:10px 12px; border-radius:12px; background:var(--panel); border:1px solid var(--line);
+  font-size:14px; line-height:1.45;}
+.badge{display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:700;}
+.badge.ok{background:rgba(76,175,80,.18); color:#7fd487;}
+.badge.bad{background:rgba(224,90,90,.2); color:#ff9d9d;}
+/* таблицы */
+table{width:100%; border-collapse:collapse; font-size:14px;}
+th,td{border-bottom:1px solid var(--line); padding:8px 6px; text-align:left;}
+th{color:var(--dim); font-weight:600; font-size:12.5px; text-transform:uppercase; letter-spacing:.4px;}
+td.num,th.num{text-align:right; font-variant-numeric:tabular-nums;}
+.pos{color:#7fd487;} .neg{color:#ff9d9d;}
+.panel{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px;}
+h2{font-size:15px; margin:0 0 8px;}
+/* модальное окно */
+.modal{position:fixed; inset:0; z-index:50; background:rgba(6,9,14,.72); display:flex; align-items:center;
+  justify-content:center; padding:16px;}
+.modal-box{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px;
+  max-width:900px; width:100%; max-height:92vh; overflow:auto;}
+.modal-box h2{font-size:17px; margin-bottom:10px;}
+/* ввод очков */
+.inputs{display:grid; grid-template-columns:repeat(4,1fr); gap:8px;}
+.inputs label{display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--dim);}
+.inputs input,.inp{width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0d1219;
+  color:var(--txt); font-size:18px; text-align:center;}
+.inp.text{font-size:15px; text-align:left;}
+.err{color:#ff9d9d; font-size:13px; margin-top:6px;}
+.deal-row{display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line);}
+.deal-row:last-child{border-bottom:none;}
+.deal-meta{font-size:13px; color:var(--dim);}
+.deal-scores{font-size:13px; margin-top:3px;}
+svg.chart{width:100%; height:auto; display:block;}
+.footer-bar{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
+.footer-bar .btn{flex:1 1 auto;}
+@media (max-width:760px){
+  .deck{gap:3px;}
+  .card{width:42px; height:60px; font-size:15px;}
+  .slot-empty{width:42px; height:60px;}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1 id="app-title">OFC — ведение серии</h1>
+  <div class="tabs">
+    <button class="tab on" data-view="deal">Раздача</button>
+    <button class="tab" data-view="series">Серия</button>
+    <button class="tab" data-view="players">Игроки</button>
+  </div>
+</header>
+
+<main>
+  <!-- РАЗДАЧА -->
+  <section id="view-deal">
+    <div class="players" id="players-row"></div>
+
+    <div class="lines" id="lines">
+      <div class="line-block" data-line="top">
+        <div class="line-head"><div class="line-title">Верх · 3 карты</div><div class="line-combo" id="combo-top"></div></div>
+        <div class="slots" id="slots-top"></div>
+      </div>
+      <div class="line-block" data-line="mid">
+        <div class="line-head"><div class="line-title">Средняя · 5 карт</div><div class="line-combo" id="combo-mid"></div></div>
+        <div class="slots" id="slots-mid"></div>
+      </div>
+      <div class="line-block" data-line="bot">
+        <div class="line-head"><div class="line-title">Нижняя · 5 карт</div><div class="line-combo" id="combo-bot"></div></div>
+        <div class="slots" id="slots-bot"></div>
+      </div>
+    </div>
+
+    <div class="status" id="hand-status"></div>
+
+    <div class="panel">
+      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+        <h2 style="margin:0;">Колода</h2>
+        <span class="muted" id="deck-hint">тап по карте — добавить в активную линию</span>
+      </div>
+      <div class="deck" id="deck"></div>
+    </div>
+
+    <div class="footer-bar">
+      <button class="btn" id="btn-clear-player">Очистить игрока</button>
+      <button class="btn" id="btn-clear-deal">Очистить раздачу</button>
+      <button class="btn" id="btn-manual">Ввести очки вручную</button>
+      <button class="btn primary" id="btn-calc" disabled>Рассчитать раздачу</button>
+    </div>
+  </section>
+
+  <!-- СЕРИЯ -->
+  <section id="view-series" class="hidden">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="margin:0;">Итоги серии</h2>
+        <span class="muted" id="series-count"></span>
+      </div>
+      <table id="series-table"></table>
+    </div>
+    <div class="panel">
+      <h2>Динамика счёта</h2>
+      <div id="chart-box"></div>
+    </div>
+    <div class="panel">
+      <h2>Раздачи</h2>
+      <div id="deals-list"></div>
+    </div>
+  </section>
+
+  <!-- ИГРОКИ / НАСТРОЙКИ -->
+  <section id="view-players" class="hidden">
+    <div class="panel">
+      <h2>Имена игроков (места и фишки)</h2>
+      <div id="names-edit"></div>
+    </div>
+    <div class="panel">
+      <h2>Серия</h2>
+      <div class="row">
+        <button class="btn" id="btn-export">Экспорт JSON</button>
+        <button class="btn" id="btn-import">Импорт JSON</button>
+        <button class="btn warn" id="btn-new-series">Новая серия (очистить)</button>
+      </div>
+      <input type="file" id="file-import" accept="application/json" class="hidden">
+      <p class="muted" style="margin-bottom:0;">Данные хранятся в этом браузере (localStorage). Экспорт сохраняет серию в файл — его можно перенести на другое устройство.</p>
+    </div>
+    <div class="panel">
+      <h2>Правила счёта</h2>
+      <p class="muted" style="margin:0; line-height:1.5;">
+        Система 1-6: линия ±1, скооп (все три линии) ±3, фол = −6 каждому сопернику.<br>
+        Роялти (PokerStars): верх — пара 66=1 … AA=9, сет=10+ранг; средняя — сет 2, стрит 4, флеш 8, фулл-хаус 12,
+        каре 20, стрит-флеш 30 (роял 50); нижняя — стрит 2, флеш 4, фулл-хаус 6, каре 10, стрит-флеш 15 (роял 25).
+      </p>
+    </div>
+  </section>
+</main>
+
+<div id="modal" class="modal hidden"><div class="modal-box" id="modal-box"></div></div>
+
+<script>
+'use strict';
+/* ───────────────────────── оценки комбинаций ───────────────────────── */
+const RANKS = '23456789TJQKA';
+const SUITS = {s:'♠', h:'♥', d:'♦', c:'♣'};
+const RED_SUITS = {h:1, d:1};
+const NAMES5 = {8:'стрит-флеш', 7:'каре', 6:'фулл-хаус', 5:'флеш', 4:'стрит', 3:'сет', 2:'две пары', 1:'пара', 0:'хай-кард'};
+const NAMES3 = {2:'сет', 1:'пара', 0:'хай-кард'};
+const SUIT_ORDER = {s:0, h:1, d:2, c:3};
+
+function cRankNum(c){ return RANKS.indexOf(c[0]); }
+function cmpKey(a, b){
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++){
+    const x = a[i] ?? -1, y = b[i] ?? -1;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+function cmpEv(a, b){
+  if (a.k !== b.k) return a.k < b.k ? -1 : 1;
+  return cmpKey(a.key, b.key);
+}
+
+function ev5(cards){
+  const rs = cards.map(cRankNum).sort((x, y) => y - x);
+  const flush = cards.every(c => c[1] === cards[0][1]);
+  const cnt = new Map();
+  rs.forEach(r => cnt.set(r, (cnt.get(r) || 0) + 1));
+  const entries = [...cnt.entries()];
+  const vals = entries.map(e => e[1]).sort((x, y) => y - x);
+  const isWheel = rs.length === 5 && rs.join(',') === '12,3,2,1,0';
+  const straight = (vals.length === 5 && rs[0] - rs[4] === 4) || isWheel;
+  if (straight){
+    const high = isWheel ? 3 : rs[0];
+    return flush ? {k:8, key:[high]} : {k:4, key:[high]};
+  }
+  if (vals[0] === 4){
+    const quad = entries.find(e => e[1] === 4)[0];
+    const kick = entries.find(e => e[1] === 1)[0];
+    return {k:7, key:[quad, kick]};
+  }
+  if (vals[0] === 3 && vals[1] === 2){
+    const trip = entries.find(e => e[1] === 3)[0];
+    const pair = entries.find(e => e[1] === 2)[0];
+    return {k:6, key:[trip, pair]};
+  }
+  if (flush) return {k:5, key:rs.slice()};
+  if (vals[0] === 3){
+    const trip = entries.find(e => e[1] === 3)[0];
+    const kick = entries.filter(e => e[1] === 1).map(e => e[0]).sort((x, y) => y - x);
+    return {k:3, key:[trip, ...kick]};
+  }
+  if (vals[0] === 2 && vals[1] === 2){
+    const pairs = entries.filter(e => e[1] === 2).map(e => e[0]).sort((x, y) => y - x);
+    const kick = entries.find(e => e[1] === 1)[0];
+    return {k:2, key:[pairs[0], pairs[1], kick]};
+  }
+  if (vals[0] === 2){
+    const pair = entries.find(e => e[1] === 2)[0];
+    const kick = entries.filter(e => e[1] === 1).map(e => e[0]).sort((x, y) => y - x);
+    return {k:1, key:[pair, ...kick]};
+  }
+  return {k:0, key:rs.slice()};
+}
+
+function ev3(cards){
+  const rs = cards.map(cRankNum).sort((x, y) => y - x);
+  const cnt = new Map();
+  rs.forEach(r => cnt.set(r, (cnt.get(r) || 0) + 1));
+  const entries = [...cnt.entries()];
+  if (Math.max(...entries.map(e => e[1])) === 3){
+    const trip = entries.find(e => e[1] === 3)[0];
+    return {k:2, key:[trip]};
+  }
+  const pair = entries.find(e => e[1] === 2);
+  if (pair) return {k:1, key:[pair[0]]};
+  return {k:0, key:rs.slice()};
+}
+
+function royalty(row, ev){
+  const k = ev.k, r = ev.key[0];
+  if (row === 0){
+    if (k === 1) return r >= 4 ? r - 3 : 0;     // 66=1 … AA=9
+    if (k === 2) return 10 + r;                 // 222=10 … AAA=22
+    return 0;
+  }
+  if (row === 1){
+    const m = {3:2, 4:4, 5:8, 6:12, 7:20, 8:(r === 12 ? 50 : 30)};
+    return m[k] || 0;
+  }
+  const m = {4:2, 5:4, 6:6, 7:10, 8:(r === 12 ? 25 : 15)};
+  return m[k] || 0;
+}
+
+function comboName(row, ev){
+  const r = ev.key[0];
+  if (row === 0) return NAMES3[ev.k] + (ev.k === 0 ? ' ' + RANKS[ev.key[0]] : ' ' + RANKS[ev.key[0]]);
+  const nm = NAMES5[ev.k] || '';
+  if (ev.k === 0) return nm + ' ' + RANKS[ev.key[0]];
+  if (ev.k === 4 || ev.k === 8) return nm + ' (' + RANKS[r] + ')';
+  if (ev.k === 1) return nm + ' ' + RANKS[r];
+  return nm;
+}
+
+function evalHand(hand){
+  const {top, mid, bot} = hand;
+  const res = {complete:false, valid:false, royal:0, lines:{}};
+  if (top.length !== 3 || mid.length !== 5 || bot.length !== 5) return res;
+  const t = ev3(top), m = ev5(mid), b = ev5(bot);
+  const valid = cmpEv(b, m) >= 0 && cmpEv(m, t) >= 0;
+  const r0 = royalty(0, t), r1 = royalty(1, m), r2 = royalty(2, b);
+  res.complete = true;
+  res.valid = valid;
+  res.royal = valid ? (r0 + r1 + r2) : 0;
+  res.lines = {
+    top: {ev: t, name: comboName(0, t), royal: r0},
+    mid: {ev: m, name: comboName(1, m), royal: r1},
+    bot: {ev: b, name: comboName(2, b), royal: r2},
+  };
+  return res;
+}
+
+/* ───────────────────────── подсчёт раздачи ───────────────────────── */
+function calculateDeal(hands){
+  const evs = hands.map(evalHand);
+  const scores = [0, 0, 0, 0];
+  const pairs = [];
+  for (let i = 0; i < 4; i++){
+    for (let j = i + 1; j < 4; j++){
+      const A = evs[i], B = evs[j];
+      let si = 0, detail = [];
+      if (!A.valid && !B.valid){
+        detail = ['оба фол'];
+      } else if (!A.valid){
+        si = -6; detail = ['фол A (−6)'];
+      } else if (!B.valid){
+        si = 6; detail = ['фол B (−6)'];
+      } else {
+        let w = 0;
+        for (const line of ['top', 'mid', 'bot']){
+          const c = cmpEv(A.lines[line].ev, B.lines[line].ev);
+          if (c > 0) w++; else if (c < 0) w--;
+        }
+        si += w;
+        detail.push('линии ' + (w >= 0 ? '+' : '') + w);
+        if (w === 3){
+          si += 3; detail.push('скооп +3');
+        } else if (w === -3){
+          si -= 3; detail.push('скооп −3');
+        }
+        const dr = A.royal - B.royal;
+        si += dr;
+        detail.push('роялти ' + A.royal + ':' + B.royal);
+      }
+      pairs.push({i, j, si, detail});
+      scores[i] += si;
+      scores[j] -= si;
+    }
+  }
+  return {evs, scores, pairs};
+}
+
+/* ───────────────────────── состояние ───────────────────────── */
+const STORE_KEY = 'ofc.v1';
+const COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)'];
+const SEATS = ['Жёлтая · BLIND', 'Синяя · LITTLE BLIND', 'Белая · DEALER', 'Красная · ALL IN'];
+
+function blankHand(){ return {top:[], mid:[], bot:[]}; }
+function blankHands(){ return [blankHand(), blankHand(), blankHand(), blankHand()]; }
+
+let state = {
+  names: ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'],
+  deals: [],
+  cur: {hands: blankHands(), active: 0, line: 'top'},
+};
+
+function load(){
+  try{
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw){
+      const d = JSON.parse(raw);
+      state = Object.assign(state, d);
+      if (!state.cur || !state.cur.hands || state.cur.hands.length !== 4) state.cur = {hands: blankHands(), active: 0, line: 'top'};
+      if (!state.deals) state.deals = [];
+      if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
+    }
+  }catch(e){ console.warn('load fail', e); }
+}
+function save(){
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
+}
+
+/* ───────────────────────── DOM-помощники ───────────────────────── */
+const $ = id => document.getElementById(id);
+function el(tag, cls, html){ const x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; }
+function cardHtml(c, inLine){
+  const r = c[0] === 'T' ? '<span class="r10">10</span>' : c[0];
+  return r + '<span class="s">' + SUITS[c[1]] + '</span>';
+}
+function isRed(c){ return !!RED_SUITS[c[1]]; }
+function sortCards(arr){ return arr.slice().sort((a, b) => (cRankNum(b) - cRankNum(a)) || (SUIT_ORDER[a[1]] - SUIT_ORDER[b[1]])); }
+
+/* ───────────────────────── рендер: раздача ───────────────────────── */
+function activeHand(){ return state.cur.hands[state.cur.active]; }
+function usedCards(except){ // все карты, занятые в других слотах
+  const used = new Map(); // card -> [player,line]
+  state.cur.hands.forEach((h, pi) => {
+    ['top', 'mid', 'bot'].forEach(ln => {
+      h[ln].forEach(c => used.set(c, [pi, ln]));
+    });
+  });
+  if (except) except.forEach(c => used.delete(c));
+  return used;
+}
+
+function renderPlayersRow(){
+  const row = $('players-row');
+  row.innerHTML = '';
+  for (let i = 0; i < 4; i++){
+    const h = state.cur.hands[i];
+    const n = h.top.length + h.mid.length + h.bot.length;
+    const d = el('div', 'pcard' + (state.cur.active === i ? ' on' : ''));
+    d.innerHTML = '<div class="pchip" style="background:' + COLORS[i] + '"></div>' +
+      '<div class="pname">' + escapeHtml(state.names[i]) + '</div>' +
+      '<div class="pcount' + (n === 13 ? ' done' : '') + '">' + (n === 13 ? '✓ 13' : n + '/13') + '</div>';
+    d.onclick = () => { state.cur.active = i; state.cur.line = firstEmptyLine(h); save(); renderDeal(); };
+    row.appendChild(d);
+  }
+}
+
+function firstEmptyLine(h){
+  if (h.top.length < 3) return 'top';
+  if (h.mid.length < 5) return 'mid';
+  if (h.bot.length < 5) return 'bot';
+  return 'top';
+}
+
+function renderDeal(){
+  renderPlayersRow();
+  const h = activeHand();
+  const ev = evalHand(h);
+
+  ['top', 'mid', 'bot'].forEach(ln => {
+    const box = $('slots-' + ln);
+    const block = document.querySelector('.line-block[data-line="' + ln + '"]');
+    block.classList.toggle('active', state.cur.line === ln);
+    block.onclick = (e) => {
+      if (e.target.closest('.card')) return;
+      state.cur.line = ln; save(); renderDeal();
+    };
+    box.innerHTML = '';
+    const maxLen = ln === 'top' ? 3 : 5;
+    const cardsSorted = sortCards(h[ln]);
+    cardsSorted.forEach(c => {
+      const b = el('button', 'card inline' + (isRed(c) ? ' red' : ''), cardHtml(c));
+      b.dataset.card = c;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const idx = h[ln].indexOf(c);
+        if (idx >= 0) h[ln].splice(idx, 1);
+        state.cur.line = ln; save(); renderDeal();
+      };
+      box.appendChild(b);
+    });
+    for (let k = h[ln].length; k < maxLen; k++){
+      box.appendChild(el('div', 'slot-empty', '·'));
+    }
+    const comboEl = $('combo-' + ln);
+    if (ev.complete){
+      comboEl.textContent = ev.lines[ln].name + (ev.lines[ln].royal ? ' · роялти ' + ev.lines[ln].royal : '');
+    } else {
+      comboEl.textContent = '';
+    }
+  });
+
+  // статус руки
+  const st = $('hand-status');
+  if (!ev.complete){
+    const n = h.top.length + h.mid.length + h.bot.length;
+    st.innerHTML = 'Карт у игрока: <b>' + n + '/13</b>. Тапните по карте в колоде — она пойдёт в активную линию (' +
+      ({top:'верх', mid:'средняя', bot:'нижняя'})[state.cur.line] + ').';
+  } else if (ev.valid){
+    st.innerHTML = '<span class="badge ok">ВАЛИДНО</span> Роялти: <b>' + ev.royal + '</b>' +
+      ' &nbsp;·&nbsp; верх: ' + ev.lines.top.name + ' &nbsp;·&nbsp; средняя: ' + ev.lines.mid.name +
+      ' &nbsp;·&nbsp; низ: ' + ev.lines.bot.name;
+  } else {
+    st.innerHTML = '<span class="badge bad">ФОЛ</span> Нарушено «низ ≥ средняя ≥ верх» — штраф −6 каждому сопернику, роялти 0.' +
+      ' &nbsp;верх: ' + ev.lines.top.name + ' · средняя: ' + ev.lines.mid.name + ' · низ: ' + ev.lines.bot.name;
+  }
+
+  renderDeck();
+  const allFull = state.cur.hands.every(h2 => h2.top.length === 3 && h2.mid.length === 5 && h2.bot.length === 5);
+  $('btn-calc').disabled = !allFull;
+  $('btn-calc').textContent = allFull ? 'Рассчитать раздачу' : 'Рассчитать раздачу (' +
+    state.cur.hands.reduce((s, h2) => s + h2.top.length + h2.mid.length + h2.bot.length, 0) + '/52)';
+}
+
+function renderDeck(){
+  const deck = $('deck');
+  deck.innerHTML = '';
+  const h = activeHand();
+  const mine = new Set([...h.top, ...h.mid, ...h.bot]);
+  const allUsed = usedCards(null);
+  const line = state.cur.line;
+  const maxLen = line === 'top' ? 3 : 5;
+
+  ['s', 'h', 'd', 'c'].forEach(s => {
+    for (let r = 0; r < 13; r++){
+      const c = RANKS[r] + s;
+      const b = el('button', 'card' + (isRed(c) ? ' red' : '') + (mine.has(c) ? ' mine' : '') + (allUsed.has(c) && !mine.has(c) ? ' used' : ''), cardHtml(c));
+      b.dataset.card = c;
+      if (allUsed.has(c) && !mine.has(c)){ b.disabled = true; }
+      else if (mine.has(c)){
+        // своя карта — тап убирает её из линии
+        b.onclick = () => {
+          ['top', 'mid', 'bot'].forEach(ln2 => {
+            const k = h[ln2].indexOf(c);
+            if (k >= 0){ h[ln2].splice(k, 1); state.cur.line = ln2; }
+          });
+          save(); renderDeal();
+        };
+      }
+      else {
+        b.onclick = () => {
+          if (h[state.cur.line].includes(c)) return;
+          const lim0 = state.cur.line === 'top' ? 3 : 5;
+          if (h[state.cur.line].length >= lim0){
+            const nl = firstEmptyLine(h);
+            const cap0 = nl === 'top' ? 3 : 5;
+            if (h[nl].length >= cap0) return;
+            state.cur.line = nl;
+          }
+          const target = state.cur.line;
+          const lim = target === 'top' ? 3 : 5;
+          if (h[target].length >= lim){ return; }
+          h[target].push(c);
+          if (h[target].length >= lim){
+            // автоматически переводим активную линию на следующую
+            const next = firstEmptyLine(h);
+            const cap = next === 'top' ? 3 : 5;
+            if (h[next].length < cap) state.cur.line = next;
+          }
+          save(); renderDeal();
+        };
+      }
+      deck.appendChild(b);
+    }
+  });
+}
+
+/* ───────────────────────── модальные окна ───────────────────────── */
+function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
+function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; }
+$('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+
+/* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
+$('btn-calc').onclick = () => {
+  const hands = state.cur.hands;
+  const r = calculateDeal(hands);
+  let rows = '';
+  for (let i = 0; i < 4; i++){
+    const ev = r.evs[i];
+    const sc = r.scores[i];
+    const lines = ev.complete
+      ? (ev.valid
+          ? ev.lines.top.name + ' · ' + ev.lines.mid.name + ' · ' + ev.lines.bot.name
+          : '<span style="color:#ff9d9d">ФОЛ</span> ' + ev.lines.top.name + ' · ' + ev.lines.mid.name + ' · ' + ev.lines.bot.name)
+      : '—';
+    rows += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
+      '<td style="font-size:13px">' + lines + '</td>' +
+      '<td class="num">' + ev.royal + '</td>' +
+      '<td class="num ' + (sc > 0 ? 'pos' : sc < 0 ? 'neg' : '') + '"><b>' + (sc > 0 ? '+' : '') + sc + '</b></td></tr>';
+  }
+  let pairRows = '';
+  r.pairs.forEach(p => {
+    pairRows += '<div class="deal-meta">' + escapeHtml(state.names[p.i]) + ' vs ' + escapeHtml(state.names[p.j]) +
+      ': <b>' + (p.si > 0 ? '+' : '') + p.si + '</b> (' + p.detail.join(', ') + ')</div>';
+  });
+  openModal(
+    '<h2>Результат раздачи</h2>' +
+    '<table><thead><tr><th>Игрок</th><th>Линии</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div style="margin-top:12px">' + pairRows + '</div>' +
+    '<div class="footer-bar">' +
+      '<button class="btn" onclick="closeModal()">Закрыть</button>' +
+      '<button class="btn primary" id="btn-save-deal">Сохранить раздачу</button>' +
+    '</div>'
+  );
+  $('btn-save-deal').onclick = () => {
+    state.deals.push({id: Date.now(), ts: Date.now(), hands: JSON.parse(JSON.stringify(hands)), scores: r.scores.slice(), manual: false});
+    state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top';
+    save(); closeModal(); renderAll();
+  };
+};
+
+/* ручной ввод очков */
+$('btn-manual').onclick = () => {
+  let inputs = '';
+  for (let i = 0; i < 4; i++){
+    inputs += '<label>' + escapeHtml(state.names[i]) + '<input type="number" step="1" id="manual-' + i + '" value="0"></label>';
+  }
+  openModal(
+    '<h2>Ручной ввод очков за раздачу</h2>' +
+    '<p class="muted">Сумма очков должна быть равна нулю (проверка ниже).</p>' +
+    '<div class="inputs">' + inputs + '</div>' +
+    '<div class="err" id="manual-err"></div>' +
+    '<div class="footer-bar"><button class="btn" onclick="closeModal()">Отмена</button>' +
+    '<button class="btn primary" id="btn-manual-save">Сохранить раздачу</button></div>'
+  );
+  $('btn-manual-save').onclick = () => {
+    const vals = [0, 1, 2, 3].map(i => parseInt($('manual-' + i).value, 10) || 0);
+    const sum = vals.reduce((a, b) => a + b, 0);
+    if (sum !== 0){
+      $('manual-err').textContent = 'Сумма очков = ' + sum + ', должна быть 0.';
+      return;
+    }
+    state.deals.push({id: Date.now(), ts: Date.now(), hands: null, scores: vals, manual: true});
+    save(); closeModal(); renderAll();
+  };
+};
+
+/* кнопки раздачи */
+$('btn-clear-player').onclick = () => {
+  state.cur.hands[state.cur.active] = blankHand();
+  state.cur.line = 'top'; save(); renderDeal();
+};
+$('btn-clear-deal').onclick = () => {
+  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top';
+  save(); renderDeal();
+};
+
+/* ───────────────────────── серия ───────────────────────── */
+function renderSeries(){
+  const deals = state.deals;
+  $('series-count').textContent = deals.length ? ('раздач: ' + deals.length) : 'нет раздач';
+  const totals = [0, 0, 0, 0], best = [null, null, null, null], worst = [null, null, null, null];
+  const cum = [[0], [0], [0], [0]];
+  deals.forEach((d, idx) => {
+    d.scores.forEach((s, i) => {
+      totals[i] += s;
+      cum[i].push(totals[i]);
+      if (best[i] === null || s > best[i]) best[i] = s;
+      if (worst[i] === null || s < worst[i]) worst[i] = s;
+    });
+  });
+  let t = '<thead><tr><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th><th class="num">Среднее</th><th class="num">Лучшая</th><th class="num">Худшая</th></tr></thead><tbody>';
+  for (let i = 0; i < 4; i++){
+    const n = deals.length || 1;
+    t += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
+      '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' + (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td>' +
+      '<td class="num">' + deals.length + '</td>' +
+      '<td class="num">' + (deals.length ? (totals[i] / n).toFixed(1) : '—') + '</td>' +
+      '<td class="num">' + (best[i] === null ? '—' : (best[i] > 0 ? '+' : '') + best[i]) + '</td>' +
+      '<td class="num">' + (worst[i] === null ? '—' : worst[i]) + '</td></tr>';
+  }
+  t += '</tbody>';
+  $('series-table').innerHTML = t;
+
+  // график
+  $('chart-box').innerHTML = renderChart(cum);
+
+  // список раздач
+  const list = $('deals-list');
+  if (!deals.length){
+    list.innerHTML = '<p class="muted" style="margin:0;">Раздач пока нет — введите первую на вкладке «Раздача».</p>';
+    return;
+  }
+  list.innerHTML = '';
+  deals.slice().reverse().forEach((d, ri) => {
+    const idx = deals.length - 1 - ri;
+    const row = el('div', 'deal-row');
+    const dt = new Date(d.ts);
+    const dateStr = dt.toLocaleDateString('ru-RU') + ' ' + dt.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'});
+    let scoresHtml = d.scores.map((s, i) => '<span style="color:' + COLORS[i] + '">●</span> ' +
+      escapeHtml(state.names[i]) + ' <b class="' + (s > 0 ? 'pos' : s < 0 ? 'neg' : '') + '">' + (s > 0 ? '+' : '') + s + '</b>').join('&nbsp;&nbsp;');
+    row.innerHTML = '<div class="grow"><div><b>Раздача ' + (idx + 1) + '</b> <span class="deal-meta">' + dateStr +
+      (d.manual ? ' · ручной ввод' : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div></div>';
+    const del = el('button', 'btn warn', '✕');
+    del.style.cssText = 'padding:0; min-width:44px; height:44px;';
+    del.onclick = () => {
+      if (confirm('Удалить раздачу ' + (idx + 1) + '?')){
+        state.deals.splice(idx, 1); save(); renderAll();
+      }
+    };
+    row.appendChild(del);
+    list.appendChild(row);
+  });
+}
+
+function renderChart(cum){
+  const W = 640, H = 240, P = 36;
+  const n = cum[0].length;
+  if (n < 2) return '<p class="muted" style="margin:0;">После двух раздач появится график.</p>';
+  let mn = 0, mx = 0;
+  cum.forEach(arr => arr.forEach(v => { if (v < mn) mn = v; if (v > mx) mx = v; }));
+  if (mn === mx){ mn -= 1; mx += 1; }
+  const pad = (mx - mn) * 0.1;
+  mn -= pad; mx += pad;
+  const x = i => P + (i / (n - 1)) * (W - 2 * P);
+  const y = v => H - P - ((v - mn) / (mx - mn)) * (H - 2 * P);
+  let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '">';
+  svg += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="none"/>';
+  svg += '<line x1="' + P + '" y1="' + y(0) + '" x2="' + (W - P) + '" y2="' + y(0) + '" stroke="#3a475c" stroke-dasharray="4 4"/>';
+  const colors = ['#e8b32a', '#3a7bd5', '#e8e8e8', '#d64545'];
+  for (let p = 0; p < 4; p++){
+    const pts = cum[p].map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
+    svg += '<polyline fill="none" stroke="' + colors[p] + '" stroke-width="2.5" points="' + pts + '"/>';
+    const lx = x(n - 1), ly = y(cum[p][n - 1]);
+    svg += '<circle cx="' + lx + '" cy="' + ly + '" r="3.5" fill="' + colors[p] + '"/>';
+  }
+  svg += '</svg>';
+  let legend = '<div class="row" style="gap:12px; margin-top:6px; font-size:13px;">';
+  for (let p = 0; p < 4; p++){
+    legend += '<span><b style="color:' + colors[p] + '">━</b> ' + escapeHtml(state.names[p]) + '</span>';
+  }
+  legend += '</div>';
+  return svg + legend;
+}
+
+/* ───────────────────────── игроки / настройки ───────────────────────── */
+function renderPlayers(){
+  const box = $('names-edit');
+  box.innerHTML = '';
+  for (let i = 0; i < 4; i++){
+    const wrap = el('div', 'row', '');
+    wrap.style.marginBottom = '8px';
+    const chip = el('div', 'pchip');
+    chip.style.background = COLORS[i]; chip.style.margin = '0'; chip.style.flex = '0 0 auto';
+    const inp = el('input', 'inp text');
+    inp.value = state.names[i];
+    inp.oninput = () => { state.names[i] = inp.value; save(); renderPlayersRow(); renderSeries(); };
+    wrap.appendChild(chip);
+    wrap.appendChild(inp);
+    const seat = el('span', 'muted', SEATS[i].split('· ')[1]);
+    seat.style.width = '110px';
+    wrap.appendChild(seat);
+    box.appendChild(wrap);
+  }
+}
+
+$('btn-export').onclick = () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const d = new Date();
+  a.download = 'ofc-series-' + d.toISOString().slice(0, 10) + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('btn-import').onclick = () => $('file-import').click();
+$('file-import').onchange = (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try{
+      const d = JSON.parse(rd.result);
+      if (!d || !Array.isArray(d.deals)) throw new Error('неверный формат');
+      state.names = d.names && d.names.length === 4 ? d.names : state.names;
+      state.deals = d.deals;
+      save(); renderAll();
+      alert('Импортировано раздач: ' + d.deals.length);
+    }catch(err){ alert('Ошибка импорта: ' + err.message); }
+  };
+  rd.readAsText(f, 'utf-8');
+  e.target.value = '';
+};
+$('btn-new-series').onclick = () => {
+  if (confirm('Очистить всю серию (' + state.deals.length + ' раздач)? Это необратимо.')){
+    state.deals = []; save(); renderAll();
+  }
+};
+
+/* ───────────────────────── навигация ───────────────────────── */
+let currentView = 'deal';
+function switchView(v){
+  currentView = v;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === v));
+  $('view-deal').classList.toggle('hidden', v !== 'deal');
+  $('view-series').classList.toggle('hidden', v !== 'series');
+  $('view-players').classList.toggle('hidden', v !== 'players');
+  if (v === 'series') renderSeries();
+  if (v === 'players') renderPlayers();
+  if (v === 'deal') renderDeal();
+  window.scrollTo({top:0});
+}
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function renderAll(){
+  renderDeal();
+  if (currentView === 'series') renderSeries();
+  if (currentView === 'players') renderPlayers();
+}
+
+/* ───────────────────────── запуск ───────────────────────── */
+load();
+renderAll();
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
