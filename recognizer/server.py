@@ -13,9 +13,11 @@ import math
 import os
 import re
 import sys
+import socket
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -336,6 +338,22 @@ def shared_state_post(body):
         return 200, {'ok': True, 'rev': cur['rev']}
 
 
+
+def _lan_ip():
+    """IP хоста в домашней сети — для QR, если дашборд открыт по localhost."""
+    try:
+        sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sk.settimeout(0.5)
+        sk.connect(('192.168.1.1', 80))
+        ip = sk.getsockname()[0]
+        sk.close()
+        if ip and not ip.startswith('127.'):
+            return ip
+    except Exception:
+        pass
+    return ''
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, obj):
         data = json.dumps(obj, ensure_ascii=False).encode()
@@ -348,6 +366,36 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/health'):
             self._send(200, {'ok': True, 'service': 'ofc-recognizer', 'model': MODEL})
+        elif self.path.startswith('/api/qr'):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            text = (q.get('text') or [''])[0][:300]
+            if not text:
+                self._send(400, {'ok': False, 'error': 'нет text'})
+                return
+            # если дашборд открыт по localhost — QR всё равно должен вести на адрес в сети
+            if '://127.0.0.1' in text or '://localhost' in text:
+                ip = _lan_ip()
+                if ip:
+                    text = re.sub(r'://(127\.0\.0\.1|localhost)(?=[:/]|$)', '://' + ip, text)
+            try:
+                import qrcode
+                import qrcode.image.svg
+                qr = qrcode.QRCode(image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2)
+                qr.add_data(text)
+                qr.make(fit=True)
+                buf = io.BytesIO()
+                qr.make_image().save(buf)
+                data = buf.getvalue()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/svg+xml; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as e:
+                self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
+        elif self.path.startswith('/api/info'):
+            self._send(200, {'ok': True, 'lan_ip': _lan_ip()})
         elif self.path.startswith('/api/state'):
             d = load_shared_state()
             self._send(200, {'ok': True, 'rev': d['rev'], 'state': d['state']})

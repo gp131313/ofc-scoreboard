@@ -114,6 +114,11 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   padding:10px 10px; font-size:14px; font-family:inherit; max-width:210px; min-height:44px;}
 .recog-line{font-size:16px; letter-spacing:.5px; line-height:1.7;}
 .recog-line .rlab{display:inline-block; width:74px; color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.3px; vertical-align:1px;}
+.qr-panel{text-align:center;}
+.qr-wrap{display:inline-block; background:#fff; padding:12px; border-radius:14px; margin:6px 0 12px;}
+.qr-wrap img{display:block; width:min(300px, 70vw); height:auto;}
+.qr-link-row{display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap;}
+.qr-link-row .inp{flex:1 1 240px; max-width:420px; text-align:left; font-size:14px; font-family:ui-monospace,monospace;}
 .login-overlay{position:fixed; inset:0; background:rgba(5,8,12,.94); display:flex; align-items:center;
   justify-content:center; z-index:60; padding:16px;}
 .login-overlay.hidden{display:none;}
@@ -165,8 +170,9 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <button class="tab on" data-view="deal">Раздача</button>
     <button class="tab" data-view="series">Серия</button>
     <button class="tab" data-view="players">Игроки</button>
+    <button class="tab" data-view="connect">Подключить</button>
   </div>
-  <button class="btn small" id="who-btn" style="margin-left:auto">👤 Войти</button>
+  <button class="btn small" id="who-btn" style="margin-left:auto">Войти</button>
 </header>
 
 <main>
@@ -263,6 +269,20 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         Роялти (PokerStars): верх — пара 66=1 … AA=9, сет=10+ранг; средняя — сет 2, стрит 4, флеш 8, фулл-хаус 12,
         каре 20, стрит-флеш 30 (роял 50); нижняя — стрит 2, флеш 4, фулл-хаус 6, каре 10, стрит-флеш 15 (роял 25).
       </p>
+    </div>
+  </section>
+
+  <!-- ПОДКЛЮЧИТЬ -->
+  <section id="view-connect" class="hidden">
+    <div class="panel qr-panel">
+      <h2>Подключить своё устройство</h2>
+      <p class="muted" style="margin-top:0">Наведите камеру телефона на код — откроется этот дашборд. На телефоне выберите себя или «Гость».</p>
+      <div class="qr-wrap"><img id="qr-img" alt="QR-код ссылки на дашборд"></div>
+      <div class="qr-link-row">
+        <input id="qr-link" class="inp text" readonly>
+        <button class="btn" id="btn-qr-copy">Скопировать</button>
+      </div>
+      <p class="muted" id="qr-note" style="margin-bottom:0"></p>
     </div>
   </section>
 </main>
@@ -581,7 +601,7 @@ function setWho(w){
 function applyRole(){
   const guest = isGuest();
   const nb = $('who-btn');
-  nb.textContent = who ? (guest ? '👤 Гость' : '👤 ' + state.names[who.idx]) : '👤 Войти';
+  nb.textContent = who ? (guest ? 'Гость' : state.names[who.idx]) : 'Войти';
   $('deal-seg').classList.toggle('hidden', guest);
   $('footer-bar').classList.toggle('hidden', guest);
   $('btn-new-series').classList.toggle('hidden', guest);
@@ -1177,6 +1197,37 @@ $('file-photo').onchange = async (e) => {
   }
 };
 
+/* ───────────────────────── подключение устройства (QR) ───────────────────────── */
+async function connectUrl(){
+  const host = location.hostname;
+  if (host !== 'localhost' && host !== '127.0.0.1') return location.origin + '/';
+  try{
+    const r = await fetch('/api/info', {cache: 'no-store'});
+    const d = await r.json();
+    if (d && d.lan_ip) return location.protocol + '//' + d.lan_ip + (location.port ? ':' + location.port : '') + '/';
+  }catch(e){}
+  return location.origin + '/';
+}
+
+async function renderConnect(){
+  const url = await connectUrl();
+  $('qr-link').value = url;
+  $('qr-img').src = '/api/qr?text=' + encodeURIComponent(url) + '&t=' + Date.now();
+  $('qr-note').textContent = 'Устройство должно быть в той же Wi-Fi-сети, что и дашборд (' + url.replace(/^https?:\/\//, '').replace(/\/$/, '') + ').';
+}
+$('btn-qr-copy').onclick = async () => {
+  const inp = $('qr-link');
+  inp.select();
+  let ok = false;
+  try{
+    if (navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(inp.value); ok = true; }
+  }catch(e){}
+  if (!ok){ try{ ok = document.execCommand('copy'); }catch(e){} }
+  const b = $('btn-qr-copy');
+  b.textContent = ok ? 'Скопировано ✓' : 'Не удалось';
+  setTimeout(() => { b.textContent = 'Скопировать'; }, 1500);
+};
+
 /* ───────────────────────── навигация ───────────────────────── */
 let currentView = 'deal';
 function switchView(v){
@@ -1185,8 +1236,10 @@ function switchView(v){
   $('view-deal').classList.toggle('hidden', v !== 'deal');
   $('view-series').classList.toggle('hidden', v !== 'series');
   $('view-players').classList.toggle('hidden', v !== 'players');
+  $('view-connect').classList.toggle('hidden', v !== 'connect');
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
+  if (v === 'connect') renderConnect();
   if (v === 'deal') renderDeal();
   window.scrollTo({top:0});
 }
