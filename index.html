@@ -830,6 +830,32 @@ function renderChart(cum){
   return svg + legend;
 }
 
+/* ───────────────────────── имена игроков: общее хранилище ───────────────────────── */
+const DEFAULT_NAMES = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
+let namesTimer = null;
+
+function syncNamesToServer(){
+  clearTimeout(namesTimer);
+  namesTimer = setTimeout(() => {
+    fetch('/api/names', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ names: state.names }) }).catch(() => {});
+  }, 500);
+}
+
+async function loadNamesFromServer(){
+  try{
+    const r = await fetch('/api/names', { cache: 'no-store' });
+    const d = await r.json();
+    const srv = (d && Array.isArray(d.names) && d.names.length === 4) ? d.names : null;
+    const isDefault = state.names.every((n, i) => !n || n === DEFAULT_NAMES[i]);
+    if (srv && isDefault && JSON.stringify(srv) !== JSON.stringify(state.names)){
+      state.names = srv; save(); renderAll();
+    } else if (!srv && !isDefault){
+      syncNamesToServer();
+    }
+  }catch(e){ /* без сервера — работаем на localStorage */ }
+}
+
 /* ───────────────────────── игроки / настройки ───────────────────────── */
 function renderPlayers(){
   const box = $('names-edit');
@@ -841,7 +867,7 @@ function renderPlayers(){
     chip.style.background = COLORS[i]; chip.style.margin = '0'; chip.style.flex = '0 0 auto';
     const inp = el('input', 'inp text');
     inp.value = state.names[i];
-    inp.oninput = () => { state.names[i] = inp.value; save(); renderPlayersRow(); renderSeries(); };
+    inp.oninput = () => { state.names[i] = inp.value; save(); renderPlayersRow(); renderSeries(); syncNamesToServer(); };
     wrap.appendChild(chip);
     wrap.appendChild(inp);
     const seat = el('span', 'muted', SEATS[i].split('· ')[1]);
@@ -1017,6 +1043,7 @@ function renderAll(){
 /* ───────────────────────── запуск ───────────────────────── */
 load();
 renderAll();
+loadNamesFromServer();
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
   navigator.serviceWorker.register('sw.js').catch(() => {});

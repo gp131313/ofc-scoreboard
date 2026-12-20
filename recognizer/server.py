@@ -25,6 +25,7 @@ KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.1-pro-preview'
 MAX_BODY = 16 * 1024 * 1024
+NAMES_PATH = os.path.expanduser('~/.hermes/state/ofc-names.json')
 
 P_BBOX = """Фото стола для китайского покера (OFC). Четверо игроков разложили по 13 карт в три линии (верх 3, средняя 5, нижняя 5).
 Найди на фото каждого игрока и верни координаты прямоугольника, охватывающего все его карты (все три линии).
@@ -289,10 +290,38 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/health'):
             self._send(200, {'ok': True, 'service': 'ofc-recognizer', 'model': MODEL})
+        elif self.path.startswith('/api/names'):
+            names = None
+            try:
+                with open(NAMES_PATH, encoding='utf-8') as f:
+                    names = json.load(f).get('names')
+            except Exception:
+                names = None
+            if not (isinstance(names, list) and len(names) == 4):
+                names = None
+            self._send(200, {'ok': True, 'names': names})
         else:
             self._send(404, {'ok': False, 'error': 'not found'})
 
     def do_POST(self):
+        if self.path.startswith('/api/names'):
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > 64 * 1024:
+                self._send(400, {'ok': False, 'error': 'плохое тело'})
+                return
+            try:
+                body = json.loads(self.rfile.read(n).decode('utf-8'))
+                names = body.get('names')
+                if not (isinstance(names, list) and len(names) == 4 and all(isinstance(x, str) for x in names)):
+                    raise ValueError('нужно 4 строки')
+                names = [x.strip()[:40] or ('Игрок %d' % (i + 1)) for i, x in enumerate(names)]
+                os.makedirs(os.path.dirname(NAMES_PATH), exist_ok=True)
+                with open(NAMES_PATH, 'w', encoding='utf-8') as f:
+                    json.dump({'names': names, 'saved': time.strftime('%Y-%m-%d %H:%M:%S')}, f, ensure_ascii=False)
+                self._send(200, {'ok': True, 'names': names})
+            except Exception as e:
+                self._send(400, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
+            return
         if not self.path.startswith('/api/recognize'):
             self._send(404, {'ok': False, 'error': 'not found'})
             return
