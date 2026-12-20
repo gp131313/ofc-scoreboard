@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +27,8 @@ BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.1-pro-preview'
 MAX_BODY = 16 * 1024 * 1024
 NAMES_PATH = os.path.expanduser('~/.hermes/state/ofc-names.json')
+STATE_PATH = os.path.expanduser('~/.hermes/state/ofc-state.json')
+STATE_LOCK = threading.Lock()
 
 P_BBOX = """Фото стола для китайского покера (OFC). Четверо игроков разложили по 13 карт в три линии (верх 3, средняя 5, нижняя 5).
 Найди на фото каждого игрока и верни координаты прямоугольника, охватывающего все его карты (все три линии).
@@ -278,6 +281,61 @@ def recognize(raw_jpeg):
             'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
 
 
+
+def _hand_sig(h):
+    return tuple(sorted((h or {}).get(ln) or [] for ln in ('top', 'mid', 'bot')))
+
+
+def load_shared_state():
+    try:
+        with open(STATE_PATH, encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get('rev'), int):
+            return d
+    except Exception:
+        pass
+    return {'rev': 0, 'state': None}
+
+
+def save_shared_state(obj):
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    tmp = STATE_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, STATE_PATH)
+
+
+def shared_state_post(body):
+    """Приём состояния от клиента с проверкой прав: игрок 0..3 меняет только свою руку, гость — чтение."""
+    who = body.get('who')
+    new_state = body.get('state')
+    rev = body.get('rev')
+    if not isinstance(new_state, dict):
+        return 400, {'ok': False, 'error': 'нет state'}
+    if not isinstance(who, int) or isinstance(who, bool) or not (0 <= who <= 3):
+        return 403, {'ok': False, 'error': 'гость — только просмотр'}
+    with STATE_LOCK:
+        cur = load_shared_state()
+        if cur['rev'] != rev:
+            return 409, {'ok': False, 'error': 'conflict', 'rev': cur['rev'], 'state': cur['state']}
+        cur_state = cur.get('state') or {}
+        cur_hands = (cur_state.get('cur') or {}).get('hands') or []
+        new_hands = (new_state.get('cur') or {}).get('hands') or []
+        if not (isinstance(new_hands, list) and len(new_hands) == 4):
+            return 400, {'ok': False, 'error': 'нужно 4 руки'}
+        all_empty = all(not (h.get('top') or h.get('mid') or h.get('bot')) for h in new_hands if isinstance(h, dict))
+        if cur_state and not all_empty:
+            for j in range(4):
+                if j == who:
+                    continue
+                if j < len(cur_hands) and _hand_sig(cur_hands[j]) != _hand_sig(new_hands[j]):
+                    return 403, {'ok': False, 'error': 'нельзя менять чужой расклад', 'rev': cur['rev'], 'state': cur_state}
+        cur['rev'] += 1
+        cur['state'] = new_state
+        save_shared_state(cur)
+        return 200, {'ok': True, 'rev': cur['rev']}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, obj):
         data = json.dumps(obj, ensure_ascii=False).encode()
@@ -290,6 +348,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/health'):
             self._send(200, {'ok': True, 'service': 'ofc-recognizer', 'model': MODEL})
+        elif self.path.startswith('/api/state'):
+            d = load_shared_state()
+            self._send(200, {'ok': True, 'rev': d['rev'], 'state': d['state']})
         elif self.path.startswith('/api/names'):
             names = None
             try:
@@ -304,6 +365,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {'ok': False, 'error': 'not found'})
 
     def do_POST(self):
+        if self.path.startswith('/api/state'):
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > 1024 * 1024:
+                self._send(400, {'ok': False, 'error': 'плохое тело'})
+                return
+            try:
+                body = json.loads(self.rfile.read(n).decode('utf-8'))
+            except Exception as e:
+                self._send(400, {'ok': False, 'error': 'не JSON: %s' % e})
+                return
+            code, resp = shared_state_post(body)
+            self._send(code, resp)
+            return
         if self.path.startswith('/api/names'):
             n = int(self.headers.get('Content-Length') or 0)
             if n <= 0 or n > 64 * 1024:

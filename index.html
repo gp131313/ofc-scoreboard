@@ -114,6 +114,15 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   padding:10px 10px; font-size:14px; font-family:inherit; max-width:210px; min-height:44px;}
 .recog-line{font-size:16px; letter-spacing:.5px; line-height:1.7;}
 .recog-line .rlab{display:inline-block; width:74px; color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.3px; vertical-align:1px;}
+.login-overlay{position:fixed; inset:0; background:rgba(5,8,12,.94); display:flex; align-items:center;
+  justify-content:center; z-index:60; padding:16px;}
+.login-overlay.hidden{display:none;}
+.login-box{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px;
+  width:100%; max-width:420px;}
+.login-buttons{display:grid; gap:8px; margin:12px 0;}
+.login-player{display:flex; align-items:center; gap:8px; justify-content:flex-start; padding:12px 14px; font-size:15px;}
+.login-player .pchip{width:14px; height:14px; border-radius:50%; flex:0 0 auto; margin:0;}
+#btn-login-guest{width:100%;}
 .seg{display:flex; gap:6px; margin-bottom:10px;}
 .seg button{flex:1; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel2);
   color:var(--dim); font-family:inherit; font-size:14px; cursor:pointer;}
@@ -157,6 +166,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <button class="tab" data-view="series">Серия</button>
     <button class="tab" data-view="players">Игроки</button>
   </div>
+  <button class="btn small" id="who-btn" style="margin-left:auto">👤 Войти</button>
 </header>
 
 <main>
@@ -198,10 +208,10 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
     <div id="deal-all" class="hidden">
       <div class="ah-grid" id="all-hands"></div>
-      <p class="muted" style="text-align:center; margin:10px 0 0;">Тап по карте — убрать её; тап по карточке игрока — перейти к вводу этого игрока.</p>
+      <p class="muted" id="all-hint" style="text-align:center; margin:10px 0 0;"></p>
     </div>
 
-    <div class="footer-bar">
+    <div class="footer-bar" id="footer-bar">
       <button class="btn" id="btn-clear-player">Очистить игрока</button>
       <button class="btn" id="btn-clear-deal">Очистить раздачу</button>
       <button class="btn" id="btn-photo">📷 Фото стола</button>
@@ -259,7 +269,18 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
 <div id="modal" class="modal hidden"><div class="modal-box" id="modal-box"></div></div>
 
+<div id="login-overlay" class="login-overlay hidden">
+  <div class="login-box">
+    <h2>Кто вы?</h2>
+    <p class="muted">Выберите себя — менять карты можно только в своём раскладе. «Гость» — только просмотр.</p>
+    <div id="login-buttons" class="login-buttons"></div>
+    <button class="btn" id="btn-login-guest">Войти как гость</button>
+  </div>
+</div>
+
 <script>
+const $ = id => document.getElementById(id);
+
 'use strict';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
@@ -448,12 +469,137 @@ function load(){
     }
   }catch(e){ console.warn('load fail', e); }
 }
-function save(){
+function saveLocal(){
   try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
 }
 
+/* ───────────────────────── кто я + общее состояние ───────────────────────── */
+const WHO_KEY = 'ofc.who';
+let who = null;            // {type:'player', idx:0..3} | {type:'guest'}
+let remoteRev = 0;
+let pushTimer = null;
+let pendingPush = false;
+
+function isGuest(){ return !who || who.type === 'guest'; }
+function canEdit(i){ return !!who && who.type === 'player' && who.idx === i; }
+
+function save(){
+  saveLocal();
+  schedulePush();
+}
+
+function schedulePush(){
+  if (!who || who.type !== 'player') return;
+  pendingPush = true;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(pushState, 350);
+}
+
+async function pushState(){
+  pushTimer = null;
+  if (!who || who.type !== 'player'){ pendingPush = false; return; }
+  try{
+    const r = await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rev: remoteRev, state: state, who: who.idx }) });
+    const d = await r.json();
+    pendingPush = false;
+    if (r.status === 409 && d.state){
+      const myHand = state.cur.hands[who.idx];
+      applyRemote(d.rev, d.state);
+      state.cur.hands[who.idx] = myHand;
+      saveLocal(); renderAll();
+      schedulePush();
+    } else if (d.ok){
+      remoteRev = d.rev;
+    }
+  }catch(e){ pendingPush = false; }
+}
+
+function applyRemote(rev, st){
+  remoteRev = rev;
+  if (st){
+    const copy = JSON.parse(JSON.stringify(st));
+    state = Object.assign(state, copy);
+    if (!state.cur || !state.cur.hands || state.cur.hands.length !== 4) state.cur = {hands: blankHands(), active: 0, line: 'top'};
+    if (!state.deals) state.deals = [];
+    if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
+  }
+  if (who && who.type === 'player') state.cur.active = who.idx;
+  saveLocal();
+  renderAll();
+  applyRole();
+}
+
+async function syncState(){
+  try{
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    const d = await r.json();
+    if (!d.ok) return;
+    if (d.state === null){
+      remoteRev = d.rev;
+      const hasLocal = (state.deals && state.deals.length) ||
+        state.names.some((n, i) => n && n !== ('Игрок ' + (i + 1)));
+      if (hasLocal && who && who.type === 'player') schedulePush();
+      return;
+    }
+    if (d.rev > remoteRev || d.rev === 0) applyRemote(d.rev, d.state);
+  }catch(e){ /* без сервера — локальный режим */ }
+}
+
+async function pollState(){
+  if (document.hidden || pendingPush) return;
+  try{
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    const d = await r.json();
+    if (d.ok && d.rev !== remoteRev){
+      if (d.state === null){ remoteRev = d.rev; return; }
+      applyRemote(d.rev, d.state);
+    }
+  }catch(e){}
+}
+
+function renderLogin(){
+  const box = $('login-buttons');
+  box.innerHTML = '';
+  for (let i = 0; i < 4; i++){
+    const b = el('button', 'btn login-player');
+    b.innerHTML = '<span class="pchip" style="background:' + COLORS[i] + '"></span>' + escapeHtml(state.names[i]);
+    b.onclick = () => setWho({ type: 'player', idx: i });
+    box.appendChild(b);
+  }
+}
+
+function setWho(w){
+  who = w;
+  dealMode = (w.type === 'player') ? 'input' : 'all';
+  try{ localStorage.setItem(WHO_KEY, JSON.stringify(w)); }catch(e){}
+  $('login-overlay').classList.add('hidden');
+  applyRole();
+  syncState();
+}
+
+function applyRole(){
+  const guest = isGuest();
+  const nb = $('who-btn');
+  nb.textContent = who ? (guest ? '👤 Гость' : '👤 ' + state.names[who.idx]) : '👤 Войти';
+  $('deal-seg').classList.toggle('hidden', guest);
+  $('footer-bar').classList.toggle('hidden', guest);
+  $('btn-new-series').classList.toggle('hidden', guest);
+  $('btn-import').classList.toggle('hidden', guest);
+  $('btn-clear-deal').classList.toggle('hidden', true); // чистка всех рук недоступна: чужие руки не трогаем
+  if (guest) dealMode = 'all';
+  else if (who && who.type === 'player') state.cur.active = who.idx;
+  const hint = $('all-hint');
+  if (hint) hint.textContent = guest ? 'Режим просмотра: «Гость».' :
+    (who && who.type === 'player' ? 'Тап по своей карте — убрать её. Тап по своей карточке — перейти к вводу.' :
+      'Тап по карте — убрать её; тап по карточке игрока — перейти к вводу.');
+  renderAll();
+}
+
+$('who-btn').onclick = () => { renderLogin(); $('login-overlay').classList.remove('hidden'); };
+$('btn-login-guest').onclick = () => setWho({ type: 'guest' });
+
 /* ───────────────────────── DOM-помощники ───────────────────────── */
-const $ = id => document.getElementById(id);
 function el(tag, cls, html){ const x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; }
 function cardHtml(c, inLine){
   const r = c[0] === 'T' ? '<span class="r10">10</span>' : c[0];
@@ -485,7 +631,7 @@ function renderPlayersRow(){
     d.innerHTML = '<div class="pchip" style="background:' + COLORS[i] + '"></div>' +
       '<div class="pname">' + escapeHtml(state.names[i]) + '</div>' +
       '<div class="pcount' + (n === 13 ? ' done' : '') + '">' + (n === 13 ? '✓ 13' : n + '/13') + '</div>';
-    d.onclick = () => { state.cur.active = i; state.cur.line = firstEmptyLine(h); save(); renderDeal(); };
+    if (canEdit(i)) d.onclick = () => { state.cur.active = i; state.cur.line = firstEmptyLine(h); save(); renderDeal(); };
     row.appendChild(d);
   }
 }
@@ -527,6 +673,7 @@ function renderAllHands(){
         const b = el('button', 'card inline' + (isRed(c) ? ' red' : ''), cardHtml(c));
         b.onclick = (e) => {
           e.stopPropagation();
+          if (!canEdit(i)) return;
           const k = h[ln].indexOf(c);
           if (k >= 0) h[ln].splice(k, 1);
           save(); renderDeal();
@@ -536,6 +683,7 @@ function renderAllHands(){
       card.appendChild(row);
     });
     card.onclick = () => {
+      if (!canEdit(i)) return;
       state.cur.active = i; state.cur.line = firstEmptyLine(h);
       dealMode = 'input'; save(); renderDeal();
     };
@@ -790,7 +938,9 @@ function renderSeries(){
       (d.manual ? ' · ручной ввод' : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div></div>';
     const del = el('button', 'btn warn', '✕');
     del.style.cssText = 'padding:0; min-width:44px; height:44px;';
+    if (isGuest()) del.disabled = true;
     del.onclick = () => {
+      if (isGuest()) return;
       if (confirm('Удалить раздачу ' + (idx + 1) + '?')){
         state.deals.splice(idx, 1); save(); renderAll();
       }
@@ -867,6 +1017,7 @@ function renderPlayers(){
     chip.style.background = COLORS[i]; chip.style.margin = '0'; chip.style.flex = '0 0 auto';
     const inp = el('input', 'inp text');
     inp.value = state.names[i];
+    if (isGuest()) inp.readOnly = true;
     inp.oninput = () => { state.names[i] = inp.value; save(); renderPlayersRow(); renderSeries(); syncNamesToServer(); };
     wrap.appendChild(chip);
     wrap.appendChild(inp);
@@ -951,16 +1102,21 @@ function showRecognized(d){
     return;
   }
   let html = '<h2>Распознано с фото</h2>';
-  html += '<p class="muted" style="margin-top:0">Проверьте карты и укажите, какому игроку принадлежит расклад. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.</p>';
+  const meTag = (who && who.type === 'player') ? who.idx : null;
+  html += '<p class="muted" style="margin-top:0">' + (meTag !== null
+    ? 'Вы — <b>' + escapeHtml(state.names[meTag]) + '</b>. Выберите, какой из распознанных раскладов ваш: применится только он, чужие руки не изменятся.'
+    : 'Проверьте карты и укажите, какому игроку принадлежит расклад. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
   if (d.warnings && d.warnings.length){
     html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
   }
   html += '<div class="recog-grid">';
   players.forEach((p, i) => {
     const def = (CHIP_TO_PLAYER[p.chip] != null ? CHIP_TO_PLAYER[p.chip] : POS_TO_PLAYER[p.position]) || 0;
+    const meNow = (who && who.type === 'player') ? who.idx : null;
     let opts = '';
     for (let k = 0; k < 4; k++){
-      opts += '<option value="' + k + '"' + (k === def ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
+      const dis = (meNow !== null && k !== meNow) ? ' disabled' : '';
+      opts += '<option value="' + k + '"' + (k === def ? ' selected' : '') + dis + '>' + escapeHtml(state.names[k]) + '</option>';
     }
     const chipCls = (CHIP_TO_PLAYER[p.chip] != null) ? ' c' + CHIP_TO_PLAYER[p.chip] : '';
     const chipTxt = CHIP_LABEL[p.chip] || p.chip || '';
@@ -981,15 +1137,20 @@ function showRecognized(d){
     '<button class="btn primary" id="btn-apply-recog">Заполнить раздачу</button></div>';
   openModal(html);
   $('btn-apply-recog').onclick = () => {
-    const who = players.map((p, i) => parseInt($('recog-who-' + i).value, 10));
-    if (new Set(who).size !== who.length){
+    const picks = players.map((p, i) => parseInt($('recog-who-' + i).value, 10));
+    if (new Set(picks).size !== picks.length){
       alert('Два расклада выбраны на одного игрока — укажите разные ячейки.');
       return;
     }
+    const meIdx = (who && who.type === 'player') ? who.idx : null;
+    let applied = 0;
     players.forEach((p, i) => {
-      state.cur.hands[who[i]] = { top: p.top.slice(), mid: p.mid.slice(), bot: p.bot.slice() };
+      if (meIdx !== null && picks[i] !== meIdx) return; // чужой расклад не трогаем
+      state.cur.hands[picks[i]] = { top: p.top.slice(), mid: p.mid.slice(), bot: p.bot.slice() };
+      applied++;
     });
-    state.cur.active = who[0];
+    if (!applied){ alert('Выберите расклад, который принадлежит вам.'); return; }
+    state.cur.active = meIdx !== null ? meIdx : picks[0];
     state.cur.line = 'top';
     dealMode = 'all';
     save(); closeModal(); switchView('deal'); renderDeal();
@@ -1042,7 +1203,13 @@ function renderAll(){
 
 /* ───────────────────────── запуск ───────────────────────── */
 load();
-renderAll();
+try{ who = JSON.parse(localStorage.getItem(WHO_KEY) || 'null'); }catch(e){ who = null; }
+if (who && who.type === 'player' && !(who.idx >= 0 && who.idx <= 3)) who = null;
+if (who && who.type !== 'player' && who.type !== 'guest') who = null;
+applyRole();
+if (!who){ renderLogin(); $('login-overlay').classList.remove('hidden'); }
+else syncState();
+setInterval(pollState, 1500);
 loadNamesFromServer();
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
