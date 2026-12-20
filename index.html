@@ -60,6 +60,11 @@ button{font-family:inherit;}
 .card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
 .ah-combo{font-size:13px; font-weight:600; color:var(--txt); margin-left:4px;}
 .ah-combo.pend{color:var(--accent);}
+.time-sum{display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:12px; font-size:14px;}
+.time-sum b{color:var(--dim); font-weight:600; margin-right:4px;}
+.ts-bar{display:flex; gap:2px; height:28px; margin-top:12px;}
+.ts-seg{min-width:6px; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:12px; color:#10141c; font-weight:700; overflow:hidden;}
+.ts-axis{display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-top:4px;}
 .ls-panel{margin-top:12px;}
 .ls-rows{display:flex; flex-direction:column;}
 .ls-row{display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line);}
@@ -250,6 +255,8 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         <span class="muted" id="series-count"></span>
       </div>
       <table id="series-table"></table>
+      <div id="time-summary"></div>
+      <div id="time-scale"></div>
     </div>
     <div class="panel">
       <h2>Динамика счёта</h2>
@@ -601,6 +608,7 @@ let state = {
   names: ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'],
   deals: [],
   host: null,
+  startedAt: null,
   cur: {hands: blankHands(), active: 0, line: 'top'},
 };
 
@@ -614,6 +622,7 @@ function load(){
       if (!state.deals) state.deals = [];
       if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
       if (state.host === undefined) state.host = null;
+      if (state.startedAt === undefined) state.startedAt = null;
     }
   }catch(e){ console.warn('load fail', e); }
 }
@@ -635,6 +644,11 @@ function canEdit(i){ return !!who && who.type === 'player' && (who.idx === i || 
 function save(){
   saveLocal();
   schedulePush();
+}
+
+function noteGameStart(){
+  // начало игры — момент, когда в раздачу поставлена первая карта
+  if (!state.startedAt) state.startedAt = Date.now();
 }
 
 function schedulePush(){
@@ -673,6 +687,7 @@ function applyRemote(rev, st){
     if (!state.deals) state.deals = [];
     if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
     if (state.host === undefined) state.host = null;
+    if (state.startedAt === undefined) state.startedAt = null;
   }
   if (who && who.type === 'player' && !isHost()) state.cur.active = who.idx;
   saveLocal();
@@ -963,6 +978,7 @@ function renderDeck(){
           const lim = target === 'top' ? 3 : 5;
           if (h[target].length >= lim){ return; }
           h[target].push(c);
+          noteGameStart();
           if (h[target].length >= lim){
             // автоматически переводим активную линию на следующую
             const next = firstEmptyLine(h);
@@ -1015,7 +1031,9 @@ $('btn-calc').onclick = () => {
     '</div>'
   );
   $('btn-save-deal').onclick = () => {
-    state.deals.push({id: Date.now(), ts: Date.now(), hands: JSON.parse(JSON.stringify(hands)), scores: r.scores.slice(), manual: false});
+    const now = Date.now();
+    if (!state.startedAt) state.startedAt = now;
+    state.deals.push({id: now, ts: now, hands: JSON.parse(JSON.stringify(hands)), scores: r.scores.slice(), manual: false});
     state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top';
     save(); closeModal(); renderAll();
   };
@@ -1058,6 +1076,65 @@ $('btn-clear-deal').onclick = () => {
 };
 
 /* ───────────────────────── серия ───────────────────────── */
+function fmtDur(ms){
+  ms = Math.max(0, ms || 0);
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return sec + ' с';
+  const m = Math.floor(sec / 60), r = sec % 60;
+  if (m < 60) return m + ' мин' + (r ? ' ' + r + ' с' : '');
+  const h = Math.floor(m / 60), mm = m % 60;
+  return h + ' ч' + (mm ? ' ' + mm + ' мин' : '');
+}
+function fmtClock(ts, sec){
+  const o = {hour: '2-digit', minute: '2-digit'};
+  if (sec) o.second = '2-digit';
+  return new Date(ts).toLocaleTimeString('ru-RU', o);
+}
+function dealTimings(){
+  const deals = state.deals || [];
+  const start = state.startedAt || (deals.length ? deals[0].ts : null);
+  const rows = [];
+  let prev = start;
+  deals.forEach((d, i) => {
+    const from = prev != null ? prev : d.ts;
+    rows.push({i, from, to: d.ts, ms: Math.max(0, d.ts - from)});
+    prev = d.ts;
+  });
+  const end = deals.length ? deals[deals.length - 1].ts : null;
+  const total = (start != null && end != null) ? Math.max(0, end - start) : 0;
+  return {start, end, total, rows};
+}
+function renderTimeBlock(){
+  const sumBox = $('time-summary'), sc = $('time-scale');
+  if (!sumBox || !sc) return;
+  const deals = state.deals || [];
+  if (!deals.length){ sumBox.innerHTML = ''; sc.innerHTML = ''; return; }
+  const tt = dealTimings();
+  const avg = tt.rows.length ? Math.round(tt.total / tt.rows.length) : 0;
+  sumBox.innerHTML = '<div class="time-sum">' +
+    '<span><b>Начало</b> ' + fmtClock(tt.start) + '</span>' +
+    '<span><b>Конец</b> ' + fmtClock(tt.end) + '</span>' +
+    '<span><b>Длительность</b> ' + fmtDur(tt.total) + '</span>' +
+    '<span><b>Раундов</b> ' + deals.length + '</span>' +
+    (tt.rows.length > 1 ? '<span><b>Средний раунд</b> ' + fmtDur(avg) + '</span>' : '') +
+    '</div>';
+  if (deals.length < 2){ sc.innerHTML = '<p class="muted" style="margin:6px 0 0">Шкала времени появится после двух раздач.</p>'; return; }
+  const total = tt.total || 1;
+  let bar = '<div class="ts-bar">';
+  tt.rows.forEach(r => {
+    const sc2 = deals[r.i].scores || [0, 0, 0, 0];
+    let wi = 0;
+    for (let k = 1; k < 4; k++) if (sc2[k] > sc2[wi]) wi = k;
+    const bg = sc2[wi] > 0 ? COLORS[wi] : '#4a5568';
+    const tip = 'Раунд ' + (r.i + 1) + ': ' + fmtClock(r.from, true) + ' → ' + fmtClock(r.to, true) + ' · ' + fmtDur(r.ms);
+    const share = r.ms / total;
+    bar += '<div class="ts-seg" style="flex:' + Math.max(r.ms, total * 0.015) + ' 1 0; background:' + bg + '" title="' + tip + '">' +
+      (share >= 0.07 ? (r.i + 1) : '') + '</div>';
+  });
+  bar += '</div><div class="ts-axis"><span>' + fmtClock(tt.start, true) + '</span><span>' + fmtDur(tt.total) + '</span><span>' + fmtClock(tt.end, true) + '</span></div>';
+  sc.innerHTML = bar;
+}
+
 function renderSeries(){
   const deals = state.deals;
   $('series-count').textContent = deals.length ? ('раздач: ' + deals.length) : 'нет раздач';
@@ -1084,6 +1161,10 @@ function renderSeries(){
   t += '</tbody>';
   $('series-table').innerHTML = t;
 
+  // время игры и шкала
+  renderTimeBlock();
+  const tt = dealTimings();
+
   // график
   $('chart-box').innerHTML = renderChart(cum);
 
@@ -1097,19 +1178,21 @@ function renderSeries(){
   deals.slice().reverse().forEach((d, ri) => {
     const idx = deals.length - 1 - ri;
     const row = el('div', 'deal-row');
-    const dt = new Date(d.ts);
-    const dateStr = dt.toLocaleDateString('ru-RU') + ' ' + dt.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'});
+    const rt0 = tt.rows[idx];
+    const dateStr = (rt0 ? fmtClock(rt0.from) + ' → ' + fmtClock(d.ts) : fmtClock(d.ts));
     let scoresHtml = d.scores.map((s, i) => '<span style="color:' + COLORS[i] + '">●</span> ' +
       escapeHtml(state.names[i]) + ' <b class="' + (s > 0 ? 'pos' : s < 0 ? 'neg' : '') + '">' + (s > 0 ? '+' : '') + s + '</b>').join('&nbsp;&nbsp;');
     row.innerHTML = '<div class="grow"><div><b>Раздача ' + (idx + 1) + '</b> <span class="deal-meta">' + dateStr +
-      (d.manual ? ' · ручной ввод' : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div></div>';
+      ' · длилась ' + fmtDur(rt0 ? rt0.ms : 0) + (d.manual ? ' · ручной ввод' : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div></div>';
     const del = el('button', 'btn warn', '✕');
     del.style.cssText = 'padding:0; min-width:44px; height:44px;';
     if (isGuest()) del.disabled = true;
     del.onclick = () => {
       if (isGuest()) return;
       if (confirm('Удалить раздачу ' + (idx + 1) + '?')){
-        state.deals.splice(idx, 1); save(); renderAll();
+        state.deals.splice(idx, 1);
+        if (!state.deals.length) state.startedAt = null;
+        save(); renderAll();
       }
     };
     row.appendChild(del);
@@ -1249,7 +1332,7 @@ $('file-import').onchange = (e) => {
 };
 $('btn-new-series').onclick = () => {
   if (confirm('Очистить всю серию (' + state.deals.length + ' раздач)? Это необратимо.')){
-    state.deals = []; save(); renderAll();
+    state.deals = []; state.startedAt = null; save(); renderAll();
   }
 };
 
@@ -1376,6 +1459,7 @@ function showRecognized(d){
     if (!applied){ alert('Выберите расклад, который принадлежит вам.'); return; }
     state.cur.active = meIdx !== null ? meIdx : picks[0];
     state.cur.line = 'top';
+    noteGameStart();
     dealMode = 'all';
     save(); closeModal(); switchView('deal'); renderDeal();
     window.scrollTo({top:0});
