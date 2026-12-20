@@ -55,7 +55,18 @@ button{font-family:inherit;}
 .line-block.active{border-color:var(--accent); background:var(--panel2);}
 .line-head{display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;}
 .line-title{font-size:14px; font-weight:700;}
-.line-combo{font-size:13px; color:var(--dim);}
+.line-combo{font-size:14px; font-weight:600; color:var(--txt);}
+.line-combo.pend{color:var(--accent);}
+.card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
+.ah-combo{font-size:13px; font-weight:600; color:var(--txt); margin-left:4px;}
+.ah-combo.pend{color:var(--accent);}
+.ls-panel{margin-top:12px;}
+.ls-rows{display:flex; flex-direction:column;}
+.ls-row{display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line);}
+.ls-row:last-child{border-bottom:none;}
+.ls-row .pchip{width:12px; height:12px; border-radius:50%; margin:0; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
+.ls-row .ls-score{margin-left:auto; font-weight:800; font-size:18px; font-variant-numeric:tabular-nums;}
+.ls-row.lead .ls-score{color:var(--ok);}
 .slots{display:flex; gap:6px; flex-wrap:wrap; min-height:72px; align-items:center;}
 .slot-empty{width:48px; height:68px; border-radius:8px; border:2px dashed #3a475c; display:flex; align-items:center;
   justify-content:center; color:#4a5a72; font-size:13px;}
@@ -202,6 +213,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     </div>
 
     <div class="status" id="hand-status"></div>
+    <div id="live-score-input"></div>
 
     <div class="panel">
       <div class="row" style="justify-content:space-between; margin-bottom:6px;">
@@ -214,6 +226,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
     <div id="deal-all" class="hidden">
       <div class="ah-grid" id="all-hands"></div>
+      <div id="live-score-all"></div>
       <p class="muted" id="all-hint" style="text-align:center; margin:10px 0 0;"></p>
     </div>
 
@@ -430,6 +443,134 @@ function evalHand(hand){
   return res;
 }
 
+/* ───────────────────────── комбинации линий (в т.ч. неполных) ───────────────────────── */
+function comboParticipants(row, ev, cards){
+  const byRank = r => cards.filter(c => cRankNum(c) === r);
+  const k = ev.k;
+  if (row === 0){
+    if (k === 2 || k === 1) return byRank(ev.key[0]);
+    return [];
+  }
+  if (k === 8 || k === 4 || k === 6 || k === 5) return cards.slice();
+  if (k === 7 || k === 3 || k === 1) return byRank(ev.key[0]);
+  if (k === 2) return cards.filter(c => cRankNum(c) === ev.key[0] || cRankNum(c) === ev.key[1]);
+  return [];
+}
+
+function straightDrawHigh(rs){
+  // rs — уникальные ранги по возрастанию (0='2' … 12='A')
+  const set = new Set(rs);
+  let best = null;
+  for (let lo = 0; lo <= 8; lo++){
+    let have = 0;
+    for (let r = lo; r < lo + 5; r++) if (set.has(r)) have++;
+    if (have === 4 && best === null) best = lo + 4;
+  }
+  // колесо A-2-3-4-5
+  const wheel = [12, 0, 1, 2, 3];
+  if (wheel.filter(r => set.has(r)).length === 4) best = best === null ? 3 : Math.max(best, 3);
+  return best;
+}
+
+function lineCombos(ln, cards){
+  const row = ln === 'top' ? 0 : (ln === 'mid' ? 1 : 2);
+  const maxLen = ln === 'top' ? 3 : 5;
+  if (!cards || !cards.length) return {name: '', royal: 0, hl: [], complete: false};
+  if (cards.length === maxLen){
+    const ev = ln === 'top' ? ev3(cards) : ev5(cards);
+    return {name: comboName(row, ev), royal: royalty(row, ev), hl: comboParticipants(row, ev, cards), complete: true};
+  }
+  const cnt = new Map();
+  cards.forEach(c => { const r = cRankNum(c); cnt.set(r, (cnt.get(r) || 0) + 1); });
+  const entries = [...cnt.entries()];
+  const byCnt = n => entries.filter(e => e[1] === n).map(e => e[0]).sort((a, b) => b - a);
+  const quads = byCnt(4), trips = byCnt(3), pairs = byCnt(2);
+  const ofRank = r => cards.filter(c => cRankNum(c) === r);
+  if (ln === 'top'){
+    if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(0, {k: 2, key: [trips[0]]}), hl: ofRank(trips[0]), complete: false};
+    if (pairs.length) return {name: 'пара ' + RANKS[pairs[0]], royal: royalty(0, {k: 1, key: [pairs[0]]}), hl: ofRank(pairs[0]), complete: false};
+    return {name: '', royal: 0, hl: [], complete: false};
+  }
+  if (quads.length) return {name: 'каре ' + RANKS[quads[0]], royal: royalty(row, {k: 7, key: [quads[0], 0]}), hl: ofRank(quads[0]), complete: false};
+  if (trips.length && pairs.length) return {name: 'фулл-хаус', royal: royalty(row, {k: 6, key: [trips[0], pairs[0]]}), hl: cards.slice(), complete: false};
+  if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(row, {k: 3, key: [trips[0]]}), hl: ofRank(trips[0]), complete: false};
+  if (pairs.length >= 2) return {name: 'две пары ' + RANKS[pairs[0]] + ', ' + RANKS[pairs[1]], royal: 0,
+    hl: cards.filter(c => cRankNum(c) === pairs[0] || cRankNum(c) === pairs[1]), complete: false};
+  if (pairs.length === 1) return {name: 'пара ' + RANKS[pairs[0]], royal: 0, hl: ofRank(pairs[0]), complete: false};
+  const suits = new Map();
+  cards.forEach(c => { suits.set(c[1], (suits.get(c[1]) || 0) + 1); });
+  const topSuit = [...suits.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (topSuit && topSuit[1] === 4) return {name: 'флеш-дро ' + SUITS[topSuit[0]], royal: 0, hl: cards.filter(c => c[1] === topSuit[0]), complete: false};
+  const sd = straightDrawHigh([...new Set(cards.map(cRankNum))]);
+  if (sd !== null) return {name: 'стрит-дро', royal: 0, hl: cards.slice(), complete: false};
+  return {name: '', royal: 0, hl: [], complete: false};
+}
+
+function pairResult(A, B){
+  if (!A.valid && !B.valid) return {si: 0, detail: ['оба фол']};
+  if (!A.valid) return {si: -6, detail: ['фол A (−6)']};
+  if (!B.valid) return {si: 6, detail: ['фол B (−6)']};
+  let w = 0;
+  for (const line of ['top', 'mid', 'bot']){
+    const c = cmpEv(A.lines[line].ev, B.lines[line].ev);
+    if (c > 0) w++; else if (c < 0) w--;
+  }
+  let si = w;
+  const detail = ['линии ' + (w >= 0 ? '+' : '') + w];
+  if (w === 3){ si += 3; detail.push('скооп +3'); }
+  else if (w === -3){ si -= 3; detail.push('скооп −3'); }
+  si += A.royal - B.royal;
+  detail.push('роялти ' + A.royal + ':' + B.royal);
+  return {si, detail};
+}
+
+function liveScores(){
+  const hands = state.cur.hands;
+  const evs = hands.map(evalHand);
+  const full = evs.map(e => e.complete);
+  const scores = [0, 0, 0, 0], cnt = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++){
+    for (let j = i + 1; j < 4; j++){
+      if (!full[i] || !full[j]) continue;
+      const r = pairResult(evs[i], evs[j]);
+      scores[i] += r.si; scores[j] -= r.si;
+      cnt[i]++; cnt[j]++;
+    }
+  }
+  return {evs, full, scores, cnt};
+}
+
+function renderLiveScore(){
+  const box = $(dealMode === 'all' ? 'live-score-all' : 'live-score-input');
+  if (!box) return;
+  const {evs, full, scores, cnt} = liveScores();
+  const fullCount = full.filter(Boolean).length;
+  if (fullCount < 2){
+    box.innerHTML = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><p class="muted" style="margin:0">' +
+      'Введите 13 карт хотя бы двум игрокам — очки и сравнение появятся сразу.</p></div>';
+    return;
+  }
+  const best = Math.max(...scores);
+  let html = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><div class="ls-rows">';
+  for (let i = 0; i < 4; i++){
+    const h = state.cur.hands[i];
+    const n = h.top.length + h.mid.length + h.bot.length;
+    let st;
+    if (!full[i]) st = '<span class="muted">' + n + '/13</span>';
+    else if (!evs[i].valid) st = '<span class="badge bad">ФОЛ</span>';
+    else st = '<span class="badge ok">роялти ' + evs[i].royal + '</span>';
+    const sc = cnt[i] ? ((scores[i] > 0 ? '+' : '') + scores[i]) : '—';
+    html += '<div class="ls-row' + (cnt[i] && scores[i] === best && best > 0 ? ' lead' : '') + '">' +
+      '<span class="pchip" style="background:' + COLORS[i] + '"></span>' +
+      '<b>' + escapeHtml(state.names[i]) + '</b> ' + st +
+      '<span class="ls-score">' + sc + '</span></div>';
+  }
+  html += '</div><p class="muted" style="margin:8px 0 0">' + (fullCount === 4
+    ? 'Все 4 расклада готовы — очки окончательные.'
+    : 'Считается между готовыми (13 карт) игроками; фол — −6 каждому сопернику.') + '</p></div>';
+  box.innerHTML = html;
+}
+
 /* ───────────────────────── подсчёт раздачи ───────────────────────── */
 function calculateDeal(hands){
   const evs = hands.map(evalHand);
@@ -437,34 +578,10 @@ function calculateDeal(hands){
   const pairs = [];
   for (let i = 0; i < 4; i++){
     for (let j = i + 1; j < 4; j++){
-      const A = evs[i], B = evs[j];
-      let si = 0, detail = [];
-      if (!A.valid && !B.valid){
-        detail = ['оба фол'];
-      } else if (!A.valid){
-        si = -6; detail = ['фол A (−6)'];
-      } else if (!B.valid){
-        si = 6; detail = ['фол B (−6)'];
-      } else {
-        let w = 0;
-        for (const line of ['top', 'mid', 'bot']){
-          const c = cmpEv(A.lines[line].ev, B.lines[line].ev);
-          if (c > 0) w++; else if (c < 0) w--;
-        }
-        si += w;
-        detail.push('линии ' + (w >= 0 ? '+' : '') + w);
-        if (w === 3){
-          si += 3; detail.push('скооп +3');
-        } else if (w === -3){
-          si -= 3; detail.push('скооп −3');
-        }
-        const dr = A.royal - B.royal;
-        si += dr;
-        detail.push('роялти ' + A.royal + ':' + B.royal);
-      }
-      pairs.push({i, j, si, detail});
-      scores[i] += si;
-      scores[j] -= si;
+      const r = pairResult(evs[i], evs[j]);
+      pairs.push({i, j, si: r.si, detail: r.detail});
+      scores[i] += r.si;
+      scores[j] -= r.si;
     }
   }
   return {evs, scores, pairs};
@@ -703,8 +820,9 @@ function renderAllHands(){
       const row = el('div', 'ah-line');
       const lab = el('span', 'rlab', { top: 'верх', mid: 'средняя', bot: 'низ' }[ln]);
       row.appendChild(lab);
+      const le = lineCombos(ln, h[ln]);
       sortCards(h[ln]).forEach(c => {
-        const b = el('button', 'card inline' + (isRed(c) ? ' red' : ''), cardHtml(c));
+        const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : ''), cardHtml(c));
         b.onclick = (e) => {
           e.stopPropagation();
           if (!canEdit(i)) return;
@@ -714,6 +832,11 @@ function renderAllHands(){
         };
         row.appendChild(b);
       });
+      if (le.name){
+        let txt = le.name;
+        if (le.royal && (le.complete ? ev.valid : true)) txt += le.complete ? ' · ' + le.royal : ' · ≈' + le.royal;
+        row.appendChild(el('span', 'ah-combo' + (le.complete ? '' : ' pend'), txt));
+      }
       card.appendChild(row);
     });
     card.onclick = () => {
@@ -734,6 +857,7 @@ function renderDeal(){
   if (allView){
     renderAllHands();
     updateCalcBtn();
+    renderLiveScore();
     return;
   }
   const h = activeHand();
@@ -749,9 +873,10 @@ function renderDeal(){
     };
     box.innerHTML = '';
     const maxLen = ln === 'top' ? 3 : 5;
+    const le = lineCombos(ln, h[ln]);
     const cardsSorted = sortCards(h[ln]);
     cardsSorted.forEach(c => {
-      const b = el('button', 'card inline' + (isRed(c) ? ' red' : ''), cardHtml(c));
+      const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : ''), cardHtml(c));
       b.dataset.card = c;
       b.onclick = (e) => {
         e.stopPropagation();
@@ -765,10 +890,15 @@ function renderDeal(){
       box.appendChild(el('div', 'slot-empty', '·'));
     }
     const comboEl = $('combo-' + ln);
-    if (ev.complete){
-      comboEl.textContent = ev.lines[ln].name + (ev.lines[ln].royal ? ' · роялти ' + ev.lines[ln].royal : '');
+    if (le.name){
+      let txt = le.name;
+      const roy = (le.complete && ev.complete && !ev.valid) ? 0 : le.royal;
+      if (roy) txt += le.complete ? ' · роялти ' + roy : ' · ≈' + roy;
+      comboEl.textContent = txt;
+      comboEl.classList.toggle('pend', !le.complete);
     } else {
       comboEl.textContent = '';
+      comboEl.classList.remove('pend');
     }
   });
 
@@ -789,6 +919,7 @@ function renderDeal(){
 
   renderDeck();
   updateCalcBtn();
+  renderLiveScore();
 }
 
 function renderDeck(){
