@@ -458,6 +458,34 @@ class Handler(BaseHTTPRequestHandler):
             code, resp = shared_state_post(body)
             self._send(code, resp)
             return
+        if self.path.startswith('/api/tg-send'):
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > 64 * 1024:
+                self._send(400, {'ok': False, 'error': 'плохое тело'})
+                return
+            try:
+                body = json.loads(self.rfile.read(n).decode('utf-8'))
+                chat_id = str(body.get('chat_id') or '').strip()
+                text = str(body.get('text') or '').strip()
+                if not chat_id.lstrip('-').isdigit() or not text:
+                    raise ValueError('нужен chat_id (число) и текст')
+                tok = ''
+                for p in ('/home/hermes/.hermes/secrets/tg_bot_token', os.environ.get('TG_BOT_TOKEN_FILE') or ''):
+                    if p and os.path.exists(p):
+                        tok = open(p, encoding='utf-8').read().strip()
+                        break
+                if not tok:
+                    raise ValueError('нет токена бота')
+                data = urllib.parse.urlencode({'chat_id': chat_id, 'text': text[:4000]}).encode()
+                req = urllib.request.Request('https://api.telegram.org/bot%s/sendMessage' % tok, data=data)
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    resp = json.loads(r.read().decode('utf-8'))
+                if not resp.get('ok'):
+                    raise ValueError(resp.get('description') or 'telegram error')
+                self._send(200, {'ok': True})
+            except Exception as e:
+                self._send(502, {'ok': False, 'error': str(e)[:300]})
+            return
         if self.path.startswith('/api/names'):
             n = int(self.headers.get('Content-Length') or 0)
             if n <= 0 or n > 64 * 1024:

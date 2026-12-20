@@ -60,6 +60,11 @@ button{font-family:inherit;}
 .card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
 .ah-combo{font-size:13px; font-weight:600; color:var(--txt); margin-left:4px;}
 .ah-combo.pend{color:var(--accent);}
+.prof-row{display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;}
+.prof-av{width:36px; height:36px; border-radius:50%; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
+.prof-name{min-width:70px; font-weight:600;}
+.prof-btns{display:flex; gap:6px; min-width:160px;}
+.prof-tg{flex:1; min-width:160px; max-width:280px;}
 .time-sum{display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:12px; font-size:14px;}
 .time-sum b{color:var(--dim); font-weight:600; margin-right:4px;}
 .ts-bar{display:flex; gap:2px; height:28px; margin-top:12px;}
@@ -252,7 +257,10 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <div class="panel">
       <div class="row" style="justify-content:space-between;">
         <h2 style="margin:0;">Итоги серии</h2>
-        <span class="muted" id="series-count"></span>
+        <div class="row" style="gap:8px; align-items:center;">
+          <span class="muted" id="series-count"></span>
+          <button class="btn small" id="btn-share">Переслать в Telegram</button>
+        </div>
       </div>
       <table id="series-table"></table>
       <div id="time-summary"></div>
@@ -273,6 +281,11 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <div class="panel">
       <h2>Имена игроков (места и фишки)</h2>
       <div id="names-edit"></div>
+    </div>
+    <div class="panel">
+      <h2>Профили</h2>
+      <p class="muted" style="margin-top:0">Фото — аватар игрока. Telegram: укажите @ник (откроется окно пересылки) или числовой chat id — тогда результаты придут в личку от бота @gp_HomeAssistantBot.</p>
+      <div id="profiles-edit"></div>
     </div>
     <div class="panel">
       <h2>Ведущий</h2>
@@ -570,7 +583,7 @@ function renderLiveScore(){
     else st = '<span class="badge ok">роялти ' + evs[i].royal + '</span>';
     const sc = cnt[i] ? ((scores[i] > 0 ? '+' : '') + scores[i]) : '—';
     html += '<div class="ls-row' + (cnt[i] && scores[i] === best && best > 0 ? ' lead' : '') + '">' +
-      '<span class="pchip" style="background:' + COLORS[i] + '"></span>' +
+      '<span class="pchip" style="' + chipStyle(i) + '"></span>' +
       '<b>' + escapeHtml(state.names[i]) + '</b> ' + st +
       '<span class="ls-score">' + sc + '</span></div>';
   }
@@ -609,6 +622,7 @@ let state = {
   deals: [],
   host: null,
   startedAt: null,
+  profiles: [{photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}],
   cur: {hands: blankHands(), active: 0, line: 'top'},
 };
 
@@ -623,6 +637,7 @@ function load(){
       if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
       if (state.host === undefined) state.host = null;
       if (state.startedAt === undefined) state.startedAt = null;
+      ensureProfiles();
     }
   }catch(e){ console.warn('load fail', e); }
 }
@@ -644,6 +659,14 @@ function canEdit(i){ return !!who && who.type === 'player' && (who.idx === i || 
 function save(){
   saveLocal();
   schedulePush();
+}
+
+function ensureProfiles(){
+  const old = Array.isArray(state.profiles) ? state.profiles : [];
+  state.profiles = [0, 1, 2, 3].map(i => {
+    const p = old[i] || {};
+    return {photo: typeof p.photo === 'string' ? p.photo : '', tg: typeof p.tg === 'string' ? p.tg : ''};
+  });
 }
 
 function noteGameStart(){
@@ -688,6 +711,7 @@ function applyRemote(rev, st){
     if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
     if (state.host === undefined) state.host = null;
     if (state.startedAt === undefined) state.startedAt = null;
+    ensureProfiles();
   }
   if (who && who.type === 'player' && !isHost()) state.cur.active = who.idx;
   saveLocal();
@@ -789,6 +813,12 @@ function usedCards(except){ // все карты, занятые в других
   return used;
 }
 
+function chipStyle(i){
+  const p = state.profiles && state.profiles[i];
+  if (p && p.photo) return "background-image:url('" + p.photo + "'); background-size:cover; background-position:center;";
+  return 'background:' + COLORS[i] + ';';
+}
+
 function renderPlayersRow(){
   const row = $('players-row');
   row.innerHTML = '';
@@ -796,7 +826,7 @@ function renderPlayersRow(){
     const h = state.cur.hands[i];
     const n = h.top.length + h.mid.length + h.bot.length;
     const d = el('div', 'pcard' + (state.cur.active === i ? ' on' : ''));
-    d.innerHTML = '<div class="pchip" style="background:' + COLORS[i] + '"></div>' +
+    d.innerHTML = '<div class="pchip" style="' + chipStyle(i) + '"></div>' +
       '<div class="pname">' + escapeHtml(state.names[i]) + '</div>' +
       '<div class="pcount' + (n === 13 ? ' done' : '') + '">' + (n === 13 ? '✓ 13' : n + '/13') + '</div>';
     if (canEdit(i)) d.onclick = () => { state.cur.active = i; state.cur.line = firstEmptyLine(h); save(); renderDeal(); };
@@ -1264,7 +1294,7 @@ function renderPlayers(){
     const wrap = el('div', 'row', '');
     wrap.style.marginBottom = '8px';
     const chip = el('div', 'pchip');
-    chip.style.background = COLORS[i]; chip.style.margin = '0'; chip.style.flex = '0 0 auto';
+    chip.style.cssText = chipStyle(i) + ' margin:0; flex:0 0 auto;';
     const inp = el('input', 'inp text');
     inp.value = state.names[i];
     if (isGuest()) inp.readOnly = true;
@@ -1277,6 +1307,128 @@ function renderPlayers(){
     box.appendChild(wrap);
   }
   renderHostBlock();
+  renderProfiles();
+}
+
+function canEditProfile(i){
+  if (isGuest()) return false;
+  if (isHost()) return true;
+  return !!(who && who.type === 'player' && who.idx === i);
+}
+
+function shrinkAvatar(file, size){
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const s = Math.min(img.width, img.height);
+        const c = document.createElement('canvas');
+        c.width = c.height = size;
+        c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+        res(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = rej;
+      img.src = fr.result;
+    };
+    fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+}
+
+function renderProfiles(){
+  const box = $('profiles-edit');
+  if (!box) return;
+  ensureProfiles();
+  box.innerHTML = '';
+  for (let i = 0; i < 4; i++){
+    const p = state.profiles[i];
+    const can = canEditProfile(i);
+    const row = el('div', 'prof-row');
+    const av = el('div', 'prof-av');
+    av.style.cssText = chipStyle(i);
+    row.appendChild(av);
+    const nm = el('div', 'prof-name', escapeHtml(state.names[i]));
+    row.appendChild(nm);
+    const file = document.createElement('input');
+    file.type = 'file'; file.accept = 'image/*'; file.className = 'hidden';
+    const btn = el('button', 'btn small', p.photo ? 'Сменить фото' : 'Фото');
+    btn.disabled = !can;
+    btn.onclick = () => file.click();
+    file.onchange = () => {
+      const f = file.files[0];
+      if (!f) return;
+      shrinkAvatar(f, 192).then(u => {
+        state.profiles[i].photo = u; save(); renderAll();
+      }).catch(() => alert('Не удалось прочитать фото'));
+    };
+    const btns = el('div', 'prof-btns');
+    btns.appendChild(file);
+    btns.appendChild(btn);
+    if (p.photo && can){
+      const del = el('button', 'btn small', 'Убрать');
+      del.onclick = () => { state.profiles[i].photo = ''; save(); renderAll(); };
+      btns.appendChild(del);
+    }
+    row.appendChild(btns);
+    const tg = document.createElement('input');
+    tg.className = 'inp prof-tg';
+    tg.placeholder = 'Telegram: @ник или chat id';
+    tg.value = p.tg;
+    tg.readOnly = !can;
+    tg.oninput = () => { state.profiles[i].tg = tg.value.trim(); save(); };
+    row.appendChild(tg);
+    box.appendChild(row);
+  }
+}
+
+function resultsText(){
+  const deals = state.deals || [];
+  const tt = dealTimings();
+  const totals = [0, 0, 0, 0];
+  deals.forEach(d => (d.scores || []).forEach((v, i) => { totals[i] += v; }));
+  const order = [0, 1, 2, 3].sort((a, b) => totals[b] - totals[a]);
+  const lines = ['🃏 OFC — итоги серии'];
+  if (!deals.length){
+    lines.push('Раздач пока нет.');
+    return lines.join('\n');
+  }
+  lines.push(new Date(tt.start).toLocaleDateString('ru-RU') + ' · начало ' + fmtClock(tt.start) +
+    ' · длительность ' + fmtDur(tt.total) + ' · раундов ' + deals.length);
+  lines.push('');
+  order.forEach((i, k) => {
+    const v = totals[i];
+    lines.push((k + 1) + '. ' + state.names[i] + ': ' + (v > 0 ? '+' : '') + v +
+      ' (среднее ' + (v / deals.length).toFixed(1) + ')');
+  });
+  lines.push('');
+  lines.push('Раунды:');
+  tt.rows.forEach(r => {
+    const sc2 = deals[r.i].scores || [0, 0, 0, 0];
+    lines.push(' ' + (r.i + 1) + ') ' + fmtClock(r.from) + '→' + fmtClock(r.to) + ' (' + fmtDur(r.ms) + '): ' +
+      sc2.map((v, i) => state.names[i].split(' ')[0] + ' ' + (v > 0 ? '+' : '') + v).join(', '));
+  });
+  return lines.join('\n');
+}
+
+async function shareResults(){
+  const text = resultsText();
+  const prof = (who && who.type === 'player') ? (ensureProfiles(), state.profiles[who.idx]) : null;
+  const tg = ((prof && prof.tg) || '').trim();
+  if (/^-?\d{5,}$/.test(tg)){
+    try{
+      const r = await fetch('/api/tg-send', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({chat_id: tg, text})});
+      const d = await r.json();
+      if (d.ok){ alert('Результаты отправлены в Telegram'); return; }
+      alert('Telegram: ' + (d.error || 'ошибка отправки — попробуем через «Поделиться»'));
+    }catch(e){ /* идём в шаринг */ }
+  }
+  if (navigator.share){
+    try{ await navigator.share({title: 'OFC — итоги серии', text}); return; }catch(e){ return; }
+  }
+  window.open('https://t.me/share/url?url=' + encodeURIComponent(location.origin + '/') +
+    '&text=' + encodeURIComponent(text), '_blank');
 }
 
 function renderHostBlock(){
