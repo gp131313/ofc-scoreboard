@@ -107,6 +107,26 @@ h2{font-size:15px; margin:0 0 8px;}
 svg.chart{width:100%; height:auto; display:block;}
 .footer-bar{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
 .footer-bar .btn{flex:1 1 auto;}
+.spinner{width:34px; height:34px; border-radius:50%; border:4px solid #2c3748; border-top-color:var(--accent);
+  animation:spin 1s linear infinite; margin:14px auto;}
+@keyframes spin{to{transform:rotate(360deg);}}
+select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--txt); border-radius:10px;
+  padding:10px 10px; font-size:14px; font-family:inherit; max-width:210px; min-height:44px;}
+.recog-line{font-size:16px; letter-spacing:.5px; line-height:1.7;}
+.recog-line .rlab{display:inline-block; width:74px; color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.3px; vertical-align:1px;}
+.recog-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:8px;}
+.recog-card{border:1px solid var(--line); border-left:5px solid var(--line); border-radius:12px; background:var(--panel2); padding:9px 11px; min-width:0;}
+.recog-head{display:flex; gap:8px; justify-content:space-between; align-items:center;}
+.recog-head .who{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px;}
+.recog-head select{flex:0 0 auto;}
+.recog-card.c0{border-left-color:var(--c0);} .recog-card.c1{border-left-color:var(--c1);}
+.recog-card.c2{border-left-color:var(--c2);} .recog-card.c3{border-left-color:var(--c3);}
+.modal-actions{position:sticky; bottom:0; background:var(--panel); padding:10px 0 0; margin-top:8px; z-index:2;
+  border-top:1px solid var(--line);}
+.recog-wrap{padding-bottom:4px;}
+.modal-box::-webkit-scrollbar{width:8px;}
+.modal-box::-webkit-scrollbar-thumb{background:#2c3748; border-radius:4px;}
+.modal-box::-webkit-scrollbar-track{background:transparent;}
 @media (max-width:760px){
   .deck{gap:3px;}
   .card{width:42px; height:60px; font-size:15px;}
@@ -158,8 +178,10 @@ svg.chart{width:100%; height:auto; display:block;}
     <div class="footer-bar">
       <button class="btn" id="btn-clear-player">Очистить игрока</button>
       <button class="btn" id="btn-clear-deal">Очистить раздачу</button>
+      <button class="btn" id="btn-photo">📷 Фото стола</button>
       <button class="btn" id="btn-manual">Ввести очки вручную</button>
       <button class="btn primary" id="btn-calc" disabled>Рассчитать раздачу</button>
+      <input type="file" id="file-photo" accept="image/*" capture="environment" class="hidden">
     </div>
   </section>
 
@@ -781,6 +803,111 @@ $('file-import').onchange = (e) => {
 $('btn-new-series').onclick = () => {
   if (confirm('Очистить всю серию (' + state.deals.length + ' раздач)? Это необратимо.')){
     state.deals = []; save(); renderAll();
+  }
+};
+
+/* ───────────────────────── фото стола → распознавание ───────────────────────── */
+const CHIP_TO_PLAYER = { yellow: 0, blue: 1, white: 2, red: 3 };
+const POS_TO_PLAYER  = { top: 0, bottom: 1, left: 2, right: 3 };
+const CHIP_LABEL = { yellow: 'жёлтая', blue: 'синяя', white: 'белая',
+  red: 'красная', unknown: 'фишка не видна' };
+
+function shrinkPhoto(file, maxSide, q){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let w = img.naturalWidth, h = img.naturalHeight;
+      const k = Math.min(1, maxSide / Math.max(w, h));
+      w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', q);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('не удалось открыть фото')); };
+    img.src = url;
+  });
+}
+
+function rcCards(cards){
+  return (cards || []).map(c => {
+    if (!c || c === '??') return '<span style="color:#ff9d9d">??</span>';
+    const r = c[0] === 'T' ? '10' : c[0];
+    return '<span style="color:' + (isRed(c) ? '#ff8a8a' : '#e8edf5') + '">' + r + SUITS[c[1]] + '</span>';
+  }).join(' ');
+}
+
+function showRecognized(d){
+  const players = d.players || [];
+  if (!players.length){
+    openModal('<h2>Ничего не распознано</h2><p class="muted">Модель не нашла расклады на фото. Сфотографируйте стол сверху, чтобы все 4 расклада были в кадре.</p>' +
+      '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
+    return;
+  }
+  let html = '<h2>Распознано с фото</h2>';
+  html += '<p class="muted" style="margin-top:0">Проверьте карты и укажите, какому игроку принадлежит расклад. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.</p>';
+  if (d.warnings && d.warnings.length){
+    html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
+  }
+  html += '<div class="recog-grid">';
+  players.forEach((p, i) => {
+    const def = (CHIP_TO_PLAYER[p.chip] != null ? CHIP_TO_PLAYER[p.chip] : POS_TO_PLAYER[p.position]) || 0;
+    let opts = '';
+    for (let k = 0; k < 4; k++){
+      opts += '<option value="' + k + '"' + (k === def ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
+    }
+    const chipCls = (CHIP_TO_PLAYER[p.chip] != null) ? ' c' + CHIP_TO_PLAYER[p.chip] : '';
+    const chipTxt = CHIP_LABEL[p.chip] || p.chip || '';
+    const nameTxt = (p.nametext && !chipTxt.includes(p.nametext)) ? ' · ' + escapeHtml(p.nametext) : '';
+    html += '<div class="recog-card' + chipCls + '">';
+    html += '<div class="recog-head">';
+    html += '<div class="who"><b>' + escapeHtml(({top:'верх', bottom:'низ', left:'слева', right:'справа', '?':'?'})[p.position] || p.position) + '</b> ' +
+      '<span class="muted">' + escapeHtml(chipTxt) + nameTxt + '</span></div>';
+    html += '<select class="recog-sel" id="recog-who-' + i + '">' + opts + '</select></div>';
+    html += '<div class="recog-line" style="margin-top:6px">' +
+      '<div><span class="rlab">верх</span>' + rcCards(p.top) + '</div>' +
+      '<div><span class="rlab">средняя</span>' + rcCards(p.mid) + '</div>' +
+      '<div><span class="rlab">низ</span>' + rcCards(p.bot) + '</div></div>';
+    html += '</div>';
+  });
+  html += '</div>';
+  html += '<div class="row modal-actions"><button class="btn" onclick="closeModal()">Отмена</button>' +
+    '<button class="btn primary" id="btn-apply-recog">Заполнить раздачу</button></div>';
+  openModal(html);
+  $('btn-apply-recog').onclick = () => {
+    const who = players.map((p, i) => parseInt($('recog-who-' + i).value, 10));
+    if (new Set(who).size !== who.length){
+      alert('Два расклада выбраны на одного игрока — укажите разные ячейки.');
+      return;
+    }
+    players.forEach((p, i) => {
+      state.cur.hands[who[i]] = { top: p.top.slice(), mid: p.mid.slice(), bot: p.bot.slice() };
+    });
+    state.cur.active = who[0];
+    state.cur.line = 'top';
+    save(); closeModal(); switchView('deal'); renderDeal();
+    window.scrollTo({top:0});
+  };
+}
+
+$('btn-photo').onclick = () => $('file-photo').click();
+$('file-photo').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  e.target.value = '';
+  openModal('<h2>Распознаю расклады…</h2><p class="muted">Фото отправлено, модель читает карты. Обычно 40–80 секунд — не закрывайте окно.</p><div class="spinner"></div>');
+  try {
+    const blob = await shrinkPhoto(f, 2000, 0.86);
+    const res = await fetch('/api/recognize', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
+    showRecognized(d);
+  } catch (err) {
+    openModal('<h2>Не получилось распознать</h2><div class="err">' + escapeHtml(err.message || String(err)) +
+      '</div><p class="muted">Проверьте, что планшет в домашней сети и сервис распознавания запущен (фото обрабатывается на CT 108).</p>' +
+      '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
   }
 };
 

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""OFC Scoreboard recognizer: фото стола -> JSON с раскладами 4 игроков.
+
+HTTP-сервис (127.0.0.1:8101), вызывается из приложения через nginx /api/recognize.
+Пайплайн: gemini-3.1-pro-preview находит 4 области раскладов (bbox в процентах),
+затем по каждому кропу та же модель читает 13 карт (3/5/5).
+Картинки режутся PIL'ом; внешний запрос — только к RouterAI (OpenAI-совместимый chat/completions).
+"""
+import base64
+import io
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from PIL import Image
+
+ENV_PATH = os.path.expanduser('~/.hermes/.env')
+KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
+BASE = 'https://routerai.ru/api/v1'
+MODEL = 'google/gemini-3.1-pro-preview'
+MAX_BODY = 16 * 1024 * 1024
+
+P_BBOX = """Фото стола для китайского покера (OFC). Четверо игроков разложили по 13 карт в три линии (верх 3, средняя 5, нижняя 5).
+Найди на фото каждого игрока и верни координаты прямоугольника, охватывающего все его карты (все три линии).
+Ответь ТОЛЬКО JSON:
+{"players":[{"position":"top|bottom|left|right","chip":"yellow|blue|white|red|unknown","nametext":"подпись","bbox":[x0,y0,x1,y1]}]}
+bbox — целые числа от 0 до 1000 (тысячные доли ширины и высоты фото): [левый, верхний, правый, нижний].
+Ровно 4 игрока."""
+
+P_CARDS = """На кропе — 13 карт одного игрока в китайский покер (OFC). Для каждой карты укажи её значение и координаты центра карты в долях изображения: x — слева направо 0..1, y — сверху вниз 0..1.
+Ответь ТОЛЬКО JSON: {"cards":[{"c":"Ah","x":0.12,"y":0.34}, ...]} — ровно 13 карт.
+Обозначение карт: ранг 2,3,4,5,6,7,8,9,T,J,Q,K,A + масть s=пики, h=червы, d=бубны, c=трефы (пример "Ah" — туз червей, "Td" — десятка бубен).
+Карты могут быть повёрнуты — читай индекс (ранг и масть) в углу карты; координаты — центр именно этой карты.
+Если карту не видно/не читается — "c":"??"."""
+
+SUIT_SYMBOLS = {'♠': 's', '♥': 'h', '♦': 'd', '♣': 'c'}
+
+
+def api_key():
+    with open(ENV_PATH, encoding='utf-8') as f:
+        for line in f:
+            if line.startswith(KEY_NAME + '='):
+                return line.split('=', 1)[1].strip().strip('"').strip("'")
+    raise RuntimeError('нет ключа ' + KEY_NAME + ' в ' + ENV_PATH)
+
+
+def norm_card(c):
+    """'10h'/'10♥'/'Th'/'th' -> 'Th'. Непонятное -> '??'."""
+    if not isinstance(c, str):
+        return '??'
+    s = c.strip().replace(' ', '')
+    for sym, letter in SUIT_SYMBOLS.items():
+        s = s.replace(sym, letter)
+    s = s.upper().replace('10', 'T')
+    if len(s) > 2 and s[-1] in 'SHDC':
+        s = s[0] + s[-1]
+    if len(s) == 3 and s[0] == '1' and s[1] == '0':
+        s = 'T' + s[2]
+    if len(s) < 2:
+        return '??'
+    rank, suit = s[0], s[-1].lower()
+    if rank not in '23456789TJQKA' or suit not in 'shdc':
+        return '??'
+    if rank == '1':
+        return '??'
+    return rank + suit
+
+
+def norm_line(arr, need):
+    if not isinstance(arr, list):
+        arr = []
+    out = [norm_card(x) for x in arr]
+    if len(out) < need:
+        out += ['??'] * (need - len(out))
+    return out[:need]
+
+
+def parse_cards_xy(txt):
+    """Разбор ответа модели: {"cards":[{"c":"Ah","x":0.1,"y":0.2}, ...]} -> [(card, x, y), ...]."""
+    obj = parse_json(txt)
+    arr = obj.get('cards') if isinstance(obj, dict) else None
+    if not isinstance(arr, list):
+        raise ValueError('в ответе нет списка cards')
+    out = []
+    for it in arr:
+        if not isinstance(it, dict):
+            continue
+        try:
+            x = float(it.get('x')); y = float(it.get('y'))
+        except Exception:
+            continue
+        out.append((norm_card(it.get('c')), x, y))
+    return out
+
+
+def cards_to_lines(cards):
+    """13 карт с координатами -> линии 3/5/5: ищем направление, по которому точки делятся на полосы."""
+    if len(cards) != 13:
+        raise ValueError('получено %d карт вместо 13' % len(cards))
+    pts = [(c[1], c[2]) for c in cards]
+    best = None
+    for deg in range(0, 180, 3):
+        th = math.radians(deg)
+        nx, ny = math.cos(th), math.sin(th)
+        order = sorted(range(len(pts)), key=lambda i: pts[i][0] * nx + pts[i][1] * ny)
+        for rev in (False, True):
+            o = order[::-1] if rev else order
+            pr = [pts[i][0] * nx + pts[i][1] * ny for i in o]
+            ss = 0.0
+            for a, b in ((0, 3), (3, 8), (8, 13)):
+                seg = pr[a:b]
+                m = sum(seg) / len(seg)
+                ss += sum((v - m) ** 2 for v in seg)
+            if best is None or ss < best[0]:
+                best = (ss, o)
+    o = best[1]
+    g3, g5a, g5b = o[:3], o[3:8], o[8:]
+    return {
+        'top': [cards[i][0] for i in g3],
+        'mid': [cards[i][0] for i in g5a],
+        'bot': [cards[i][0] for i in g5b],
+    }
+
+
+def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0):
+    body = {'model': MODEL, 'max_tokens': max_tokens, 'temperature': temperature,
+            'messages': [{'role': 'user', 'content': content_blocks}]}
+    req = urllib.request.Request(BASE + '/chat/completions', data=json.dumps(body).encode(),
+                                 headers={'Authorization': 'Bearer ' + api_key(),
+                                          'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        d = json.load(r)
+    msg = d['choices'][0]['message']
+    txt = msg.get('content') or msg.get('reasoning_content') or ''
+    cost = (d.get('usage') or {}).get('cost') or 0
+    return txt, cost
+
+
+def parse_json(txt):
+    m = re.search(r'\{.*\}', txt, re.S)
+    if not m:
+        raise ValueError('в ответе модели нет JSON')
+    return json.loads(m.group(0))
+
+
+def img_block(im, max_side=1400):
+    im = im.copy()
+    im.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    im.save(buf, format='JPEG', quality=88)
+    return {'type': 'image_url',
+            'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()}}
+
+
+def recognize(raw_jpeg):
+    t0 = time.time()
+    im = Image.open(io.BytesIO(raw_jpeg)).convert('RGB')
+    # EXIF-поворот
+    try:
+        from PIL import ImageOps
+        im = ImageOps.exif_transpose(im)
+    except Exception:
+        pass
+    W, H = im.size
+    cost = 0.0
+    warnings = []
+
+    txt, c = ask([{'type': 'text', 'text': P_BBOX}, img_block(im, 1200)])
+    cost += c
+    boxes = parse_json(txt)
+    players = boxes.get('players') or []
+    if len(players) != 4:
+        warnings.append('найдено не 4 расклада: %d' % len(players))
+
+    result = []
+    for p in players:
+        pos = p.get('position') or '?'
+        b = p.get('bbox') or []
+        if len(b) != 4:
+            warnings.append('нет bbox у ' + str(pos))
+            continue
+        vals = [float(v) for v in b]
+        mx = max(vals)
+        if mx <= 1.0:
+            vals = [v * 100.0 for v in vals]          # доли 0..1
+        elif mx <= 100.0:
+            pass                                      # проценты
+        elif mx <= 1000.0:
+            vals = [v / 10.0 for v in vals]           # тысячные 0..1000
+        else:
+            vals = [v * 100.0 / 1200.0 for v in vals]  # пиксели картинки 1200px
+        x0, y0, x1, y1 = [max(0.0, min(100.0, v)) / 100.0 for v in vals]
+        if x1 <= x0 or y1 <= y0:
+            warnings.append('плохой bbox у ' + str(pos))
+            continue
+        padx, pady = (x1 - x0) * 0.06, (y1 - y0) * 0.06
+        box = (int(max(0.0, x0 - padx) * W), int(max(0.0, y0 - pady) * H),
+               int(min(1.0, x1 + padx) * W), int(min(1.0, y1 + pady) * H))
+        crop = im.crop(box)
+        ct, c2 = ask([{'type': 'text', 'text': P_CARDS}, img_block(crop, 1400)])
+        cost += c2
+        try:
+            lines = cards_to_lines(parse_cards_xy(ct))
+        except Exception as e:
+            warnings.append('не разобрал расклад у ' + str(pos) + ': ' + str(e))
+            lines = {'top': ['??'] * 3, 'mid': ['??'] * 5, 'bot': ['??'] * 5}
+        ent = {
+            'position': pos,
+            'chip': p.get('chip') or 'unknown',
+            'nametext': p.get('nametext') or '',
+            'top': lines['top'],
+            'mid': lines['mid'],
+            'bot': lines['bot'],
+            'bbox': [round(v, 1) for v in vals],
+        }
+        result.append(ent)
+
+    # ретрай для игроков с '??' или дублями (второй проход с temperature 0.35)
+    def issues(pls):
+        seen, bad = {}, set()
+        for i, pl in enumerate(pls):
+            for c in pl['top'] + pl['mid'] + pl['bot']:
+                if c == '??':
+                    bad.add(i)
+                    continue
+                if c in seen and seen[c] != i:
+                    bad.add(i); bad.add(seen[c])
+                seen.setdefault(c, i)
+        return bad
+
+    bad = issues(result)
+    if bad:
+        for i in sorted(bad):
+            ent = result[i]
+            b = ent['bbox']
+            x0, y0, x1, y1 = [float(v) / 100.0 for v in b]
+            padx, pady = (x1 - x0) * 0.06, (y1 - y0) * 0.06
+            box = (int(max(0.0, x0 - padx) * W), int(max(0.0, y0 - pady) * H),
+                   int(min(1.0, x1 + padx) * W), int(min(1.0, y1 + pady) * H))
+            if box[2] <= box[0] or box[3] <= box[1]:
+                continue
+            crop = im.crop(box)
+            others = sorted({c for j, pl in enumerate(result) if j != i
+                             for c in pl['top'] + pl['mid'] + pl['bot'] if c != '??'})
+            hint = P_CARDS + '\nУ других игроков уже есть карты: ' + ', '.join(others) + \
+                ' — этих карт в данной руке быть не может.'
+            ct, c2 = ask([{'type': 'text', 'text': hint}, img_block(crop, 1400)], temperature=0.35)
+            cost += c2
+            try:
+                cand = cards_to_lines(parse_cards_xy(ct))
+            except Exception:
+                continue
+            trial = [dict(x) for x in result]
+            trial[i].update(cand)
+            if len(issues(trial)) < len(issues(result)):
+                result[i].update(cand)
+
+    # проверки: дубли карт между игроками и внутри, '??'
+    seen = {}
+    for i, pl in enumerate(result):
+        allc = pl['top'] + pl['mid'] + pl['bot']
+        for card in allc:
+            if card == '??':
+                warnings.append('непрочитанная карта у ' + pl['position'])
+                continue
+            if card in seen and seen[card] != i:
+                warnings.append('дубль карты %s: %s и %s' % (card, result[seen[card]]['position'], pl['position']))
+            seen.setdefault(card, i)
+
+    return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)),
+            'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, obj):
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.startswith('/api/health'):
+            self._send(200, {'ok': True, 'service': 'ofc-recognizer', 'model': MODEL})
+        else:
+            self._send(404, {'ok': False, 'error': 'not found'})
+
+    def do_POST(self):
+        if not self.path.startswith('/api/recognize'):
+            self._send(404, {'ok': False, 'error': 'not found'})
+            return
+        n = int(self.headers.get('Content-Length') or 0)
+        if n <= 0 or n > MAX_BODY:
+            self._send(413, {'ok': False, 'error': 'пустое или слишком большое фото (%d байт)' % n})
+            return
+        raw = self.rfile.read(n)
+        try:
+            res = recognize(raw)
+            self._send(200, res)
+        except Exception as e:
+            self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write('%s - %s\n' % (time.strftime('%H:%M:%S'), fmt % args))
+
+
+def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8101
+    srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    print('ofc-recognizer listening on 127.0.0.1:%d (model %s)' % (port, MODEL), flush=True)
+    srv.serve_forever()
+
+
+if __name__ == '__main__':
+    main()
