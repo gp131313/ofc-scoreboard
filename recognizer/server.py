@@ -299,8 +299,32 @@ def load_shared_state():
     return {'rev': 0, 'state': None}
 
 
+def _backup_state():
+    """Копия предыдущей версии состояния — чтобы случайная порча/удаление не теряли серию."""
+    try:
+        with open(STATE_PATH, encoding='utf-8') as f:
+            old = json.load(f)
+        if not isinstance(old, dict) or not isinstance(old.get('rev'), int):
+            return
+        bdir = STATE_PATH + '.bak'
+        os.makedirs(bdir, exist_ok=True)
+        dst = os.path.join(bdir, 'rev-%06d.json' % old['rev'])
+        if not os.path.exists(dst):
+            tmp = dst + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(old, f, ensure_ascii=False)
+            os.replace(tmp, dst)
+        # оставляем 40 последних версий
+        files = sorted(f for f in os.listdir(bdir) if f.startswith('rev-') and f.endswith('.json'))
+        for f in files[:-40]:
+            os.remove(os.path.join(bdir, f))
+    except Exception:
+        pass
+
+
 def save_shared_state(obj):
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    _backup_state()
     tmp = STATE_PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(obj, f, ensure_ascii=False)
