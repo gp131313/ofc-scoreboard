@@ -67,6 +67,11 @@ button{font-family:inherit;}
 .stbl th:first-child, .stbl td:first-child{text-align:left;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
+.photo-cta{display:flex; justify-content:center; margin:0 0 10px;}
+.photo-main{width:100%; max-width:560px; padding:14px 20px; font-size:18px; font-weight:800;
+  background:linear-gradient(180deg,#4f9cf9,#2f7fe0); color:#fff; border:none;
+  box-shadow:0 6px 20px rgba(79,156,249,.35);}
+.photo-main:active{transform:translateY(1px);}
 .prof-row{display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;}
 .prof-av{width:36px; height:36px; border-radius:50%; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
 .prof-name{min-width:70px; font-weight:600;}
@@ -209,12 +214,10 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 <main>
   <!-- РАЗДАЧА -->
   <section id="view-deal">
-    <div class="players" id="players-row"></div>
-
-    <div class="seg" id="deal-seg">
-      <button data-mode="input" class="on">Ввод карт</button>
-      <button data-mode="all">Все расклады</button>
+    <div class="photo-cta">
+      <button class="btn photo-main" id="btn-photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg>Сфотографировать стол</button>
     </div>
+    <div class="players" id="players-row"></div>
 
     <div id="deal-input">
     <div class="lines" id="lines">
@@ -252,8 +255,8 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
     <div class="footer-bar" id="footer-bar">
       <button class="btn" id="btn-clear-player">Очистить игрока</button>
+      <button class="btn small" id="btn-manual-mode">Ручной ввод карт</button>
       <button class="btn" id="btn-clear-deal">Очистить раздачу</button>
-      <button class="btn" id="btn-photo">📷 Фото стола</button>
       <button class="btn" id="btn-manual">Ввести очки вручную</button>
       <button class="btn primary" id="btn-calc" disabled>Рассчитать раздачу</button>
       <input type="file" id="file-photo" accept="image/*" capture="environment" class="hidden">
@@ -783,7 +786,7 @@ function renderLogin(){
 
 function setWho(w){
   who = w;
-  dealMode = (w.type === 'player') ? 'input' : 'all';
+  dealMode = 'all';
   try{ localStorage.setItem(WHO_KEY, JSON.stringify(w)); }catch(e){}
   $('login-overlay').classList.add('hidden');
   applyRole();
@@ -795,7 +798,6 @@ function applyRole(){
   const nb = $('who-btn');
   const host = isHost();
   nb.textContent = who ? (guest ? 'Гость' : state.names[who.idx] + (host ? ' · ведущий' : '')) : 'Войти';
-  $('deal-seg').classList.toggle('hidden', guest);
   $('footer-bar').classList.toggle('hidden', guest);
   $('btn-new-series').classList.toggle('hidden', guest);
   $('btn-close-series').classList.toggle('hidden', guest);
@@ -805,9 +807,9 @@ function applyRole(){
   else if (who && who.type === 'player' && !host) state.cur.active = who.idx;
   const hint = $('all-hint');
   if (hint) hint.textContent = guest ? 'Режим просмотра: «Гость».' :
-    (host ? 'Ведущий: можно менять расклады всех игроков. Тап по карте — убрать её; тап по карточке — перейти к вводу.' :
-      (who && who.type === 'player' ? 'Тап по своей карте — убрать её. Тап по своей карточке — перейти к вводу.' :
-        'Тап по карте — убрать её; тап по карточке игрока — перейти к вводу.'));
+    (host ? 'Ведущий: можно менять расклады всех игроков. Тап по карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.' :
+      (who && who.type === 'player' ? 'Тап по своей карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.' :
+        'Тап по карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.'));
   renderAll();
 }
 
@@ -864,7 +866,7 @@ function firstEmptyLine(h){
   return 'top';
 }
 
-let dealMode = 'input';
+let dealMode = 'all';
 
 function updateCalcBtn(){
   const allFull = state.cur.hands.every(h2 => h2.top.length === 3 && h2.mid.length === 5 && h2.bot.length === 5);
@@ -912,7 +914,7 @@ function renderAllHands(){
     card.onclick = () => {
       if (!canEdit(i)) return;
       state.cur.active = i; state.cur.line = firstEmptyLine(h);
-      dealMode = 'input'; save(); renderDeal();
+      save(); renderDeal();
     };
     box.appendChild(card);
   }
@@ -923,7 +925,8 @@ function renderDeal(){
   const allView = dealMode === 'all';
   $('deal-input').classList.toggle('hidden', allView);
   $('deal-all').classList.toggle('hidden', !allView);
-  document.querySelectorAll('#deal-seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === dealMode));
+  const mmb = $('btn-manual-mode');
+  if (mmb) mmb.textContent = dealMode === 'input' ? 'Все расклады' : 'Ручной ввод карт';
   if (allView){
     renderAllHands();
     updateCalcBtn();
@@ -1895,7 +1898,7 @@ function switchView(v){
   window.scrollTo({top:0});
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
-document.querySelectorAll('#deal-seg button').forEach(b => b.onclick = () => { dealMode = b.dataset.mode; renderDeal(); });
+$('btn-manual-mode').onclick = () => { dealMode = dealMode === 'all' ? 'input' : 'all'; renderDeal(); };
 
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
