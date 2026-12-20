@@ -60,6 +60,13 @@ button{font-family:inherit;}
 .card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
 .ah-combo{font-size:13px; font-weight:600; color:var(--txt); margin-left:4px;}
 .ah-combo.pend{color:var(--accent);}
+.tbl-wrap{overflow-x:auto;}
+.stbl{width:100%; border-collapse:collapse; font-size:14px;}
+.stbl th, .stbl td{padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap;}
+.stbl th{color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.02em;}
+.stbl th:first-child, .stbl td:first-child{text-align:left;}
+.stbl td.num{font-variant-numeric:tabular-nums;}
+.stbl tr.cur-row td{background:rgba(79,156,249,.08);}
 .prof-row{display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;}
 .prof-av{width:36px; height:36px; border-radius:50%; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
 .prof-name{min-width:70px; font-weight:600;}
@@ -193,6 +200,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <button class="tab on" data-view="deal">Раздача</button>
     <button class="tab" data-view="series">Серия</button>
     <button class="tab" data-view="players">Игроки</button>
+    <button class="tab" data-view="stats">Статистика</button>
     <button class="tab" data-view="connect">Подключить</button>
   </div>
   <button class="btn small" id="who-btn" style="margin-left:auto">Войти</button>
@@ -297,6 +305,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <div class="panel">
       <h2>Серия</h2>
       <div class="row">
+        <button class="btn primary" id="btn-close-series">Закрыть серию (в архив)</button>
         <button class="btn" id="btn-export">Экспорт JSON</button>
         <button class="btn" id="btn-import">Импорт JSON</button>
         <button class="btn warn" id="btn-new-series">Новая серия (очистить)</button>
@@ -312,6 +321,11 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         каре 20, стрит-флеш 30 (роял 50); нижняя — стрит 2, флеш 4, фулл-хаус 6, каре 10, стрит-флеш 15 (роял 25).
       </p>
     </div>
+  </section>
+
+  <!-- СТАТИСТИКА -->
+  <section id="view-stats" class="hidden">
+    <div id="stats-body"></div>
   </section>
 
   <!-- ПОДКЛЮЧИТЬ -->
@@ -623,6 +637,7 @@ let state = {
   host: null,
   startedAt: null,
   profiles: [{photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}],
+  closed: [],
   cur: {hands: blankHands(), active: 0, line: 'top'},
 };
 
@@ -637,6 +652,7 @@ function load(){
       if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
       if (state.host === undefined) state.host = null;
       if (state.startedAt === undefined) state.startedAt = null;
+      ensureClosed();
       ensureProfiles();
     }
   }catch(e){ console.warn('load fail', e); }
@@ -659,6 +675,11 @@ function canEdit(i){ return !!who && who.type === 'player' && (who.idx === i || 
 function save(){
   saveLocal();
   schedulePush();
+}
+
+function ensureClosed(){
+  if (!Array.isArray(state.closed)) state.closed = [];
+  state.closed = state.closed.filter(c => c && typeof c === 'object' && c.id);
 }
 
 function ensureProfiles(){
@@ -711,6 +732,7 @@ function applyRemote(rev, st){
     if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
     if (state.host === undefined) state.host = null;
     if (state.startedAt === undefined) state.startedAt = null;
+    ensureClosed();
     ensureProfiles();
   }
   if (who && who.type === 'player' && !isHost()) state.cur.active = who.idx;
@@ -776,6 +798,7 @@ function applyRole(){
   $('deal-seg').classList.toggle('hidden', guest);
   $('footer-bar').classList.toggle('hidden', guest);
   $('btn-new-series').classList.toggle('hidden', guest);
+  $('btn-close-series').classList.toggle('hidden', guest);
   $('btn-import').classList.toggle('hidden', guest);
   $('btn-clear-deal').classList.toggle('hidden', !host); // чистка всех рук — только ведущему
   if (guest) dealMode = 'all';
@@ -1165,6 +1188,187 @@ function renderTimeBlock(){
   sc.innerHTML = bar;
 }
 
+/* ───────────────────────── архив закрытых серий и статистика ───────────────────────── */
+const LINE_LABEL = {top: 'верх', mid: 'средняя', bot: 'нижняя'};
+const MEDALS = ['🥇', '🥈', '🥉', '4'];
+
+function buildSeriesRecord(deals, names, startedAt, id){
+  const rec = {
+    id: id || Date.now(),
+    names: (names || state.names).slice(),
+    startedAt: startedAt || null,
+    endedAt: deals.length ? deals[deals.length - 1].ts : null,
+    durationMs: 0,
+    rounds: deals.length,
+    totals: [0, 0, 0, 0],
+    players: [0, 1, 2, 3].map(() => ({rounds: 0, royal: 0, fouls: 0, best: 0, wins: 0})),
+    combos: {},
+    deals: []
+  };
+  let prev = rec.startedAt || (deals.length ? deals[0].ts : null);
+  deals.forEach(d => {
+    const sc = (d.scores || [0, 0, 0, 0]).slice();
+    rec.deals.push({ts: d.ts, scores: sc});
+    if (prev != null) rec.durationMs += Math.max(0, d.ts - prev);
+    prev = d.ts;
+    sc.forEach((v, i) => {
+      rec.totals[i] += v;
+      rec.players[i].rounds++;
+      if (v > rec.players[i].best) rec.players[i].best = v;
+    });
+    (d.hands || []).map(evalHand).forEach((ev, i) => {
+      if (!ev.complete) return;
+      if (!ev.valid){ rec.players[i].fouls++; return; }
+      rec.players[i].royal += ev.royal;
+      ['top', 'mid', 'bot'].forEach(ln => {
+        const evL = ev.lines[ln].ev;
+        const key = ln + ':' + (ln === 'top' ? NAMES3[evL.k] : NAMES5[evL.k]);
+        if (!rec.combos[key]) rec.combos[key] = [0, 0, 0, 0];
+        rec.combos[key][i]++;
+      });
+    });
+  });
+  let wi = 0;
+  for (let k = 1; k < 4; k++) if (rec.totals[k] > rec.totals[wi]) wi = k;
+  rec.winner = wi;
+  rec.players[wi].wins = 1;
+  return rec;
+}
+
+function closeSeries(){
+  if (isGuest()) return;
+  const deals = state.deals || [];
+  if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
+  if (!confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
+  ensureClosed();
+  const rec = buildSeriesRecord(deals, state.names, state.startedAt);
+  rec.no = state.closed.length + 1;
+  state.closed.push(rec);
+  state.deals = [];
+  state.startedAt = null;
+  save();
+  renderAll();
+  renderStats();
+  switchView('stats');
+}
+
+function statsScope(){
+  ensureClosed();
+  const list = state.closed.slice();
+  if (state.deals && state.deals.length) list.push(buildSeriesRecord(state.deals, state.names, state.startedAt, 'cur'));
+  return list;
+}
+
+function renderStats(){
+  const box = $('stats-body');
+  if (!box) return;
+  const series = statsScope();
+  if (!series.length){
+    box.innerHTML = '<div class="panel"><h2>Статистика</h2><p class="muted" style="margin:0">' +
+      'Серий пока нет. Сыграйте серию и нажмите «Закрыть серию» в разделе «Игроки» — она уйдёт в архив статистики.</p></div>';
+    return;
+  }
+  const names = state.names;
+  const closedCount = series.filter(x => x.id !== 'cur').length;
+  const roundsAll = series.reduce((a, x) => a + x.rounds, 0);
+  const durAll = series.reduce((a, x) => a + (x.durationMs || 0), 0);
+  let h = '';
+
+  // ── Серии
+  h += '<div class="panel"><h2>Серии</h2><p class="muted" style="margin-top:0">Закрытых серий: ' + closedCount +
+    (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
+    ' · время в игре: ' + fmtDur(durAll) + '</p>';
+  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>№</th><th>Дата</th><th>Длит.</th><th>Раун.</th>' +
+    '<th>Победитель</th>' + names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '</tr></thead><tbody>';
+  series.slice().reverse().forEach(x => {
+    const dt = x.startedAt || (x.deals[0] ? x.deals[0].ts : null);
+    const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
+    h += '<tr' + (x.id === 'cur' ? ' class="cur-row"' : '') + '>' +
+      '<td>' + (x.id === 'cur' ? 'тек.' : (x.no || '')) + '</td>' +
+      '<td>' + dateStr + '</td>' +
+      '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
+      '<td>' + x.rounds + '</td>' +
+      '<td>' + escapeHtml(names[x.winner]) + ' <b>' + (x.totals[x.winner] > 0 ? '+' : '') + x.totals[x.winner] + '</b></td>' +
+      x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
+      '</tr>';
+  });
+  h += '</tbody></table></div></div>';
+
+  // ── Игроки
+  const agg = [0, 1, 2, 3].map(i => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: 0, wins: 0}));
+  series.forEach(x => {
+    for (let i = 0; i < 4; i++){
+      const pl = (x.players && x.players[i]) || {};
+      agg[i].series++;
+      agg[i].rounds += pl.rounds || x.rounds;
+      agg[i].total += x.totals[i] || 0;
+      agg[i].royal += pl.royal || 0;
+      agg[i].fouls += pl.fouls || 0;
+      agg[i].best = Math.max(agg[i].best, pl.best || 0);
+      agg[i].wins += pl.wins || 0;
+    }
+  });
+  agg.forEach(a => { a.avg = a.rounds ? a.total / a.rounds : 0; });
+  h += '<div class="panel"><h2>Игроки</h2><div class="tbl-wrap"><table class="stbl"><thead><tr>' +
+    '<th>Игрок</th><th>Серий</th><th>Раундов</th><th>Очки</th><th>Среднее</th><th>Победы в сериях</th>' +
+    '<th>Лучший раунд</th><th>Роялти</th><th>Фолы</th></tr></thead><tbody>';
+  agg.slice().sort((a, b) => b.total - a.total).forEach(a => {
+    h += '<tr><td>' + escapeHtml(names[a.i]) + '</td>' +
+      '<td class="num">' + a.series + '</td>' +
+      '<td class="num">' + a.rounds + '</td>' +
+      '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
+      '<td class="num">' + a.avg.toFixed(2) + '</td>' +
+      '<td class="num">' + a.wins + '</td>' +
+      '<td class="num">' + (a.best > 0 ? '+' + a.best : a.best) + '</td>' +
+      '<td class="num">' + a.royal + '</td>' +
+      '<td class="num">' + a.fouls + '</td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+
+  // ── Рейтинг
+  const rated = agg.slice().sort((a, b) => (b.avg - a.avg) || (b.total - a.total));
+  h += '<div class="panel"><h2>Рейтинг</h2><p class="muted" style="margin-top:0">Сортировка по среднему за раунд (очки ÷ раунды).</p>' +
+    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Среднее за раунд</th>' +
+    '<th>Очки всего</th><th>Победы в сериях</th></tr></thead><tbody>';
+  rated.forEach((a, k) => {
+    h += '<tr><td>' + MEDALS[k] + '</td><td>' + escapeHtml(names[a.i]) + '</td>' +
+      '<td class="num"><b>' + a.avg.toFixed(2) + '</b></td>' +
+      '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td>' +
+      '<td class="num">' + a.wins + '</td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+
+  // ── Комбинации
+  const combos = {};
+  series.forEach(x => Object.keys(x.combos || {}).forEach(k => {
+    if (!combos[k]) combos[k] = [0, 0, 0, 0];
+    x.combos[k].forEach((v, i) => { combos[k][i] += v; });
+  }));
+  const crows = Object.keys(combos).map(k => {
+    const arr = combos[k];
+    return {k, arr, sum: arr.reduce((a, b) => a + b, 0)};
+  }).filter(r => r.sum > 0).sort((a, b) => b.sum - a.sum);
+  const grand = crows.reduce((a, r) => a + r.sum, 0) || 1;
+  h += '<div class="panel"><h2>Частые комбинации</h2><p class="muted" style="margin-top:0">' +
+    'Сколько раз у кого и в какой линии собиралась комбинация (по завершённым раздачам; фолы не учитываются как комбинации).</p>';
+  if (!crows.length){
+    h += '<p class="muted" style="margin:0">Пока нет завершённых раздач с картами.</p>';
+  } else {
+    h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Комбинация</th>' +
+      names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '<th>Всего</th><th>Доля</th></tr></thead><tbody>';
+    crows.forEach(r => {
+      const [ln, tp] = r.k.split(':');
+      h += '<tr><td>' + (LINE_LABEL[ln] || ln) + ' · ' + escapeHtml(tp) + '</td>' +
+        r.arr.map(v => '<td class="num">' + v + '</td>').join('') +
+        '<td class="num"><b>' + r.sum + '</b></td>' +
+        '<td class="num">' + Math.round(r.sum / grand * 100) + '%</td></tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+  h += '</div>';
+  box.innerHTML = h;
+}
+
 function renderSeries(){
   const deals = state.deals;
   $('series-count').textContent = deals.length ? ('раздач: ' + deals.length) : 'нет раздач';
@@ -1475,6 +1679,11 @@ $('file-import').onchange = (e) => {
       if (!d || !Array.isArray(d.deals)) throw new Error('неверный формат');
       state.names = d.names && d.names.length === 4 ? d.names : state.names;
       state.deals = d.deals;
+      if (Array.isArray(d.closed)) state.closed = d.closed;
+      if (d.startedAt !== undefined) state.startedAt = d.startedAt;
+      if (Array.isArray(d.profiles)) state.profiles = d.profiles;
+      if (d.host !== undefined) state.host = d.host;
+      ensureClosed(); ensureProfiles();
       save(); renderAll();
       alert('Импортировано раздач: ' + d.deals.length);
     }catch(err){ alert('Ошибка импорта: ' + err.message); }
@@ -1677,9 +1886,11 @@ function switchView(v){
   $('view-series').classList.toggle('hidden', v !== 'series');
   $('view-players').classList.toggle('hidden', v !== 'players');
   $('view-connect').classList.toggle('hidden', v !== 'connect');
+  $('view-stats').classList.toggle('hidden', v !== 'stats');
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();
+  if (v === 'stats') renderStats();
   if (v === 'deal') renderDeal();
   window.scrollTo({top:0});
 }
@@ -1692,6 +1903,7 @@ function renderAll(){
   renderDeal();
   if (currentView === 'series') renderSeries();
   if (currentView === 'players') renderPlayers();
+  if (currentView === 'stats') renderStats();
 }
 
 /* ───────────────────────── запуск ───────────────────────── */
