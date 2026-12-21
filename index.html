@@ -201,7 +201,30 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .modal-box::-webkit-scrollbar{width:8px;}
 .modal-box::-webkit-scrollbar-thumb{background:#2c3748; border-radius:4px;}
 .modal-box::-webkit-scrollbar-track{background:transparent;}
+/* правила игры */
+.rules-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start;}
+@media (max-width:900px){ .rules-grid{grid-template-columns:1fr;} }
+.rcol{display:flex; flex-direction:column; gap:10px;}
+.rules-grid .panel{margin-bottom:0;}
+.rules-grid h2{margin:0 0 8px;}
+.rl ul, .rl ol{margin:0 0 6px; padding-left:20px;}
+.rl li{margin:4px 0; line-height:1.45; font-size:14px;}
+.rl p{line-height:1.5; font-size:14px; margin:0 0 6px;}
+.rl .rl-sub{font-size:14px; font-weight:700; margin:8px 0 2px;}
+.rl-warn{background:rgba(224,90,90,.12); border:1px solid rgba(224,90,90,.45); border-left:4px solid var(--bad);
+  border-radius:10px; padding:8px 12px; margin:8px 0 4px; font-size:14px; line-height:1.45;}
+.rl-warn b{color:#ff9d9d;}
+.rl-hint{color:var(--dim); font-size:12.5px; margin:6px 0 0; line-height:1.45;}
+.rlt{width:100%; border-collapse:collapse; font-size:14px; margin:6px 0 10px;}
+.rlt th, .rlt td{padding:5px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top;}
+.rlt th{color:var(--dim); font-size:12px; text-transform:uppercase; letter-spacing:.03em; width:34%; white-space:nowrap;}
+.rlt td{font-variant-numeric:tabular-nums;}
+.rl-tag{display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; font-weight:700;
+  background:var(--panel2); border:1px solid var(--line); color:var(--txt); margin-right:4px;}
 @media (max-width:760px){
+  .tab{font-size:12px; padding:10px 2px;}
+  .tabs{flex-wrap:wrap; gap:4px;}
+  .tab{flex:1 1 calc(33.333% - 4px); border-radius:10px;}
   .deck{gap:3px;}
   .card{width:42px; height:60px; font-size:15px;}
   .slot-empty{width:42px; height:60px;}
@@ -217,6 +240,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <button class="tab" data-view="series">Серия</button>
     <button class="tab" data-view="players">Игроки</button>
     <button class="tab" data-view="stats">Статистика</button>
+    <button class="tab" data-view="rules">Правила</button>
     <button class="tab" data-view="connect">Подключить</button>
   </div>
   <button class="btn small" id="who-btn" style="margin-left:auto">Войти</button>
@@ -331,17 +355,101 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     </div>
     <div class="panel">
       <h2>Правила счёта</h2>
-      <p class="muted" style="margin:0; line-height:1.5;">
+      <p class="muted" style="margin:0 0 10px; line-height:1.5;">
         Система 1-6: линия ±1, скооп (все три линии) ±3, фол = −6 каждому сопернику.<br>
         Роялти (PokerStars): верх — пара 66=1 … AA=9, сет=10+ранг; средняя — сет 2, стрит 4, флеш 8, фулл-хаус 12,
         каре 20, стрит-флеш 30 (роял 50); нижняя — стрит 2, флеш 4, фулл-хаус 6, каре 10, стрит-флеш 15 (роял 25).
       </p>
+      <button class="btn" onclick="switchView('rules')">Открыть полные правила</button>
     </div>
   </section>
 
   <!-- СТАТИСТИКА -->
   <section id="view-stats" class="hidden">
     <div id="stats-body"></div>
+  </section>
+
+  <!-- ПРАВИЛА -->
+  <section id="view-rules" class="hidden">
+    <div class="rules-grid">
+      <div class="rcol">
+
+        <div class="panel rl">
+          <h2>Раскладка и цель</h2>
+          <p>Из карт собираются <b>три линии</b>: верхняя — 3 карты, средняя — 5, нижняя — 5. В раскладе всего 13 карт. Игра идёт в открытую: карты соперников видны.</p>
+          <ul>
+            <li><b>Верхняя (3 карты):</b> только пара или сет. Стрит и флеш наверху не играют — считается старшая карта.</li>
+            <li><b>Средняя и нижняя (по 5 карт):</b> обычные покерные комбинации.</li>
+          </ul>
+          <div class="rl-warn"><b>Главное правило:</b> нижняя линия ≥ средняя ≥ верхняя по силе комбинации.<br>
+            Нарушение = <b>фол</b>: −6 очков каждому сопернику без фола, все роялти фолившего сгорают.</div>
+        </div>
+
+        <div class="panel rl">
+          <h2>Как идёт раздача</h2>
+          <div class="rl-sub">Классический OFC <span class="rl-tag">13 карт · до 4 игроков</span></div>
+          <ol>
+            <li>Каждому — 5 карт стартово; кладёшь их в любые свободные места линий.</li>
+            <li>Дальше по одной карте в круг, пока у всех не будет по 13. Каждую карту ставишь сразу, назад забрать нельзя.</li>
+            <li>Когда все выставились, линии сравниваются попарно — с каждым соперником отдельно.</li>
+          </ol>
+          <div class="rl-sub">Pineapple OFC «Ананас» <span class="rl-tag">17 карт · до 3 игроков</span></div>
+          <ol>
+            <li>5 карт стартово — все ставятся в любые свободные слоты.</li>
+            <li>4 раунда по 3 карты: <b>2 ставишь, 1 сбрасываешь</b>.</li>
+            <li>Итого 17 карт на игрока → максимум <b>3 игрока</b> (3×17 = 51 из 52 карт колоды).</li>
+          </ol>
+        </div>
+
+        <div class="panel rl">
+          <h2>Фэнтезиленд (Fantasy Land)</h2>
+          <ul>
+            <li><b>Вход:</b> пара дам и выше наверху (QQ+; в части домашних правил — сет+). Следующая раздача приходит сразу <b>13 картами</b> (в «Ананасе» — 14, один сброс).</li>
+            <li><b>Остаться:</b> в «Ананасе» — сет наверху или каре и выше внизу. Фулл-хаус в средней линии <u>не годится</u>.</li>
+            <li><b>Выход:</b> условие не собрано — возвращаешься к обычной раздаче.</li>
+          </ul>
+        </div>
+
+      </div>
+      <div class="rcol">
+
+        <div class="panel rl">
+          <h2>Роялти (шкала PokerStars)</h2>
+          <p class="rl-hint" style="margin-top:0">Бонусные очки за сильную линию. Платятся сверху, даже если линия проиграна, но <b>не при фоле</b>. В паре игроков роялти взаимно вычитаются.</p>
+          <table class="rlt">
+            <tr><th>Верх · пара</th><td>66=1 · 77=2 · 88=3 · 99=4 · TT=5 · JJ=6 · QQ=7 · KK=8 · AA=9</td></tr>
+            <tr><th>Верх · сет</th><td>222=10 · 333=11 · 444=12 · 555=13 · 666=14 · 777=15<br>888=16 · 999=17 · TTT=18 · JJJ=19 · QQQ=20 · KKK=21 · AAA=22</td></tr>
+            <tr><th>Средняя</th><td>сет 2 · стрит 4 · флеш 8 · фулл-хаус 12 · каре 20 · стрит-флеш 30 · роял-флеш 50</td></tr>
+            <tr><th>Нижняя</th><td>стрит 2 · флеш 4 · фулл-хаус 6 · каре 10 · стрит-флеш 15 · роял-флеш 25</td></tr>
+          </table>
+          <p class="rl-hint">Шкалы у клубов и в домашних играх отличаются — оговаривайте до раздачи.</p>
+        </div>
+
+        <div class="panel rl">
+          <h2>Подсчёт очков (система 1–6)</h2>
+          <ul>
+            <li>Против <b>каждого</b> соперника отдельно сравниваешь три линии: <b>+1</b> за выигранную, <b>−1</b> за проигранную, 0 при равенстве.</li>
+            <li>Выиграл все три линии (<b>скооп</b>) — <b>+3</b> сверху: итого +6. Проиграл все три — −6.</li>
+            <li>К линиям добавляется взаимная разница роялти.</li>
+            <li>Оба сфолили — 0.</li>
+            <li>На деньги всё умножается на <b>unit</b> — заранее оговорённую цену очка.</li>
+          </ul>
+        </div>
+
+        <div class="panel rl">
+          <h2>Частые ошибки</h2>
+          <ul>
+            <li>Проверять фол <b>до</b> подсчёта: нижняя ≥ средняя ≥ верхняя.</li>
+            <li>Пара наверху считается по рангу <b>пары</b>, а не кикера: 77 + K = 2 очка, а не 8.</li>
+            <li>Поставил карту — она в раскладе: «на потом» отложить нельзя.</li>
+            <li>Стрит и флеш наверху не считаются — только пара или сет.</li>
+            <li>Туз в стрите играет и сверху (A-K-Q-J-T), и снизу (5-4-3-2-A).</li>
+            <li>Сравнение комбинаций: сначала ранг набора, потом кикеры.</li>
+          </ul>
+        </div>
+
+      </div>
+    </div>
   </section>
 
   <!-- ПОДКЛЮЧИТЬ -->
@@ -1983,6 +2091,7 @@ function switchView(v){
   $('view-players').classList.toggle('hidden', v !== 'players');
   $('view-connect').classList.toggle('hidden', v !== 'connect');
   $('view-stats').classList.toggle('hidden', v !== 'stats');
+  $('view-rules').classList.toggle('hidden', v !== 'rules');
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();
