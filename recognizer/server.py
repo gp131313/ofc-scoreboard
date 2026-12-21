@@ -331,14 +331,18 @@ def save_shared_state(obj):
     os.replace(tmp, STATE_PATH)
 
 
+MAX_SEATS = 8
+MIN_SEATS = 2
+
+
 def shared_state_post(body):
-    """Приём состояния от клиента с проверкой прав: игрок 0..3 меняет только свою руку, гость — чтение."""
+    """Приём состояния от клиента с проверкой прав: игрок 0..7 меняет только свою руку, гость — чтение."""
     who = body.get('who')
     new_state = body.get('state')
     rev = body.get('rev')
     if not isinstance(new_state, dict):
         return 400, {'ok': False, 'error': 'нет state'}
-    if not isinstance(who, int) or isinstance(who, bool) or not (0 <= who <= 3):
+    if not isinstance(who, int) or isinstance(who, bool) or not (0 <= who < MAX_SEATS):
         return 403, {'ok': False, 'error': 'гость — только просмотр'}
     with STATE_LOCK:
         cur = load_shared_state()
@@ -347,19 +351,19 @@ def shared_state_post(body):
         cur_state = cur.get('state') or {}
         cur_hands = (cur_state.get('cur') or {}).get('hands') or []
         new_hands = (new_state.get('cur') or {}).get('hands') or []
-        if not (isinstance(new_hands, list) and len(new_hands) == 4):
-            return 400, {'ok': False, 'error': 'нужно 4 руки'}
+        if not (isinstance(new_hands, list) and MIN_SEATS <= len(new_hands) <= MAX_SEATS):
+            return 400, {'ok': False, 'error': 'нужно 2..8 рук'}
         # ведущий: назначается игроком, пока не выбран; сменить его может только сам ведущий
         cur_host = cur_state.get('host')
         new_host = new_state.get('host')
-        if new_host is not None and (not isinstance(new_host, int) or isinstance(new_host, bool) or not (0 <= new_host <= 3)):
-            return 400, {'ok': False, 'error': 'host — 0..3 или null'}
+        if new_host is not None and (not isinstance(new_host, int) or isinstance(new_host, bool) or not (0 <= new_host < MAX_SEATS)):
+            return 400, {'ok': False, 'error': 'host — 0..7 или null'}
         if cur_state and cur_host is not None and cur_host != who and new_host != cur_host:
             return 403, {'ok': False, 'error': 'ведущего меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
         is_host = (cur_host == who)
         all_empty = all(not (h.get('top') or h.get('mid') or h.get('bot')) for h in new_hands if isinstance(h, dict))
         if cur_state and not all_empty and not is_host:
-            for j in range(4):
+            for j in range(len(new_hands)):
                 if j == who:
                     continue
                 if j < len(cur_hands) and _hand_sig(cur_hands[j]) != _hand_sig(new_hands[j]):
@@ -438,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
                     names = json.load(f).get('names')
             except Exception:
                 names = None
-            if not (isinstance(names, list) and len(names) == 4):
+            if not (isinstance(names, list) and MIN_SEATS <= len(names) <= MAX_SEATS):
                 names = None
             self._send(200, {'ok': True, 'names': names})
         else:
@@ -494,8 +498,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 body = json.loads(self.rfile.read(n).decode('utf-8'))
                 names = body.get('names')
-                if not (isinstance(names, list) and len(names) == 4 and all(isinstance(x, str) for x in names)):
-                    raise ValueError('нужно 4 строки')
+                if not (isinstance(names, list) and MIN_SEATS <= len(names) <= MAX_SEATS and all(isinstance(x, str) for x in names)):
+                    raise ValueError('нужно 2..8 строк')
                 names = [x.strip()[:40] or ('Игрок %d' % (i + 1)) for i, x in enumerate(names)]
                 os.makedirs(os.path.dirname(NAMES_PATH), exist_ok=True)
                 with open(NAMES_PATH, 'w', encoding='utf-8') as f:

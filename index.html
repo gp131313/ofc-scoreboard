@@ -14,6 +14,7 @@
 :root{
   --bg:#10141c; --panel:#18202c; --panel2:#1f2836; --line:#2c3748; --txt:#e8edf5; --dim:#8b98ad;
   --c0:#e8b32a; --c1:#3a7bd5; --c2:#e8e8e8; --c3:#d64545;
+  --c4:#4caf50; --c5:#e08a3a; --c6:#9b6bd6; --c7:#2fb8b8;
   --ok:#4caf50; --bad:#e05a5a; --accent:#4f9cf9;
 }
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
@@ -41,7 +42,7 @@ button{font-family:inherit;}
 .btn.warn{background:#3a2323; border-color:#6b3030; color:#ffb3b3;}
 .btn:disabled{opacity:.38; cursor:default;}
 /* игроки */
-.players{display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:10px;}
+.players{display:grid; grid-template-columns:repeat(auto-fit, minmax(78px,1fr)); gap:8px; margin-bottom:10px;}
 .pcard{border:1px solid var(--line); background:var(--panel); border-radius:12px; padding:8px 6px; cursor:pointer;
   text-align:center; position:relative;}
 .pcard.on{border-color:var(--accent); box-shadow:0 0 0 2px rgba(79,156,249,.35);}
@@ -112,6 +113,8 @@ button{font-family:inherit;}
 .card.used{opacity:.25; }
 .card.mine{outline:2px solid #7fd487; background:#d8efdc;}
 .card .r10{font-size:.84em; letter-spacing:-.6px;}
+.card .cc{position:absolute; top:1px; right:2px; font-size:10px; font-weight:800; color:#cfe3ff; background:rgba(0,0,0,.45); border-radius:6px; padding:0 3px; line-height:14px;}
+.card{position:relative;}
 .card.inline{width:54px; height:78px; font-size:19px;}
 .card.inline .s{font-size:16px;}
 .deck{display:grid; grid-template-columns:repeat(13,1fr); gap:5px; margin-top:6px;}
@@ -138,7 +141,7 @@ h2{font-size:15px; margin:0 0 8px;}
   max-width:900px; width:100%; max-height:92vh; overflow:auto;}
 .modal-box h2{font-size:17px; margin-bottom:10px;}
 /* ввод очков */
-.inputs{display:grid; grid-template-columns:repeat(4,1fr); gap:8px;}
+.inputs{display:grid; grid-template-columns:repeat(auto-fit, minmax(110px,1fr)); gap:8px;}
 .inputs label{display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--dim);}
 .inputs input,.inp{width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0d1219;
   color:var(--txt); font-size:18px; text-align:center;}
@@ -181,6 +184,8 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   padding:8px 10px; cursor:pointer;}
 .ah-card.c0{border-left-color:var(--c0);} .ah-card.c1{border-left-color:var(--c1);}
 .ah-card.c2{border-left-color:var(--c2);} .ah-card.c3{border-left-color:var(--c3);}
+.ah-card.c4{border-left-color:var(--c4);} .ah-card.c5{border-left-color:var(--c5);}
+.ah-card.c6{border-left-color:var(--c6);} .ah-card.c7{border-left-color:var(--c7);}
 .ah-head{display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:14px;}
 .ah-head .pchip{width:12px; height:12px; border-radius:50%; flex:0 0 auto;}
 .ah-line{display:flex; align-items:center; gap:4px; flex-wrap:wrap; min-height:32px;}
@@ -327,6 +332,12 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <!-- ИГРОКИ / НАСТРОЙКИ -->
   <section id="view-players" class="hidden">
     <div class="panel">
+      <h2>Игроков за столом</h2>
+      <p class="muted" style="margin-top:0">2–4 игрока — одна колода (52 карты, карты не повторяются). 5–8 игроков — две колоды (104 карты, до 2 копий каждой карты, дубли разрешены).</p>
+      <div class="row" id="seats-edit"></div>
+      <p class="muted" id="seats-note" style="margin-bottom:0"></p>
+    </div>
+    <div class="panel">
       <h2>Имена игроков (места и фишки)</h2>
       <div id="names-edit"></div>
     </div>
@@ -387,7 +398,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
         <div class="panel rl">
           <h2>Как идёт раздача</h2>
-          <div class="rl-sub">Классический OFC <span class="rl-tag">13 карт · до 4 игроков</span></div>
+          <div class="rl-sub">Классический OFC <span class="rl-tag">13 карт · 2–4 игрока, одна колода</span></div>
           <ol>
             <li>Каждому — 5 карт стартово; кладёшь их в любые свободные места линий.</li>
             <li>Дальше по одной карте в круг, пока у всех не будет по 13. Каждую карту ставишь сразу, назад забрать нельзя.</li>
@@ -399,6 +410,18 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
             <li>4 раунда по 3 карты: <b>2 ставишь, 1 сбрасываешь</b>.</li>
             <li>Итого 17 карт на игрока → максимум <b>3 игрока</b> (3×17 = 51 из 52 карт колоды).</li>
           </ol>
+        </div>
+
+        <div class="panel rl">
+          <h2>Больше 4 игроков — две колоды <span class="rl-tag">5–8 игроков</span></h2>
+          <p>Строгого стандарта нет — это домашний вариант. Договариваются до раздачи:</p>
+          <ul>
+            <li><b>Колода:</b> две обычные (104 карты) тасуются вместе. 5–8 игроков по 13 карт.</li>
+            <li><b>Дубли:</b> каждая карта может встретиться дважды. В мягком варианте одинаковые карты работают как обычные — два Q♥ в одной руке это пара, три — сет, четыре — каре. В строгом варианте дубль пары не образует.</li>
+            <li><b>Флеш и стрит:</b> флеш из 5 карт одной масти засчитывается, даже если среди них есть дубли; стрит — по пяти разным рангам.</li>
+            <li><b>Роялти:</b> в 104 картах комбинации приходят чаще, поэтому таблицу роялти обычно урезают (в 2 раза или снимают верхние строки). В приложении роялти считаются по стандартной шкале PokerStars.</li>
+            <li><b>Фэнтезиленд:</b> порог часто поднимают до сета наверху или пары королей/тузов.</li>
+          </ul>
         </div>
 
         <div class="panel rl">
@@ -484,6 +507,7 @@ const $ = id => document.getElementById(id);
 'use strict';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
+const MAX_SEATS = 8, MIN_SEATS = 2;
 const SUITS = {s:'♠', h:'♥', d:'♦', c:'♣'};
 const RED_SUITS = {h:1, d:1};
 const NAMES5 = {8:'стрит-флеш', 7:'каре', 6:'фулл-хаус', 5:'флеш', 4:'стрит', 3:'сет', 2:'две пары', 1:'пара', 0:'хай-кард'};
@@ -688,9 +712,10 @@ function liveScores(){
   const hands = state.cur.hands;
   const evs = hands.map(evalHand);
   const full = evs.map(e => e.complete);
-  const scores = [0, 0, 0, 0], cnt = [0, 0, 0, 0];
-  for (let i = 0; i < 4; i++){
-    for (let j = i + 1; j < 4; j++){
+  const N = hands.length;
+  const scores = Array(N).fill(0), cnt = Array(N).fill(0);
+  for (let i = 0; i < N; i++){
+    for (let j = i + 1; j < N; j++){
       if (!full[i] || !full[j]) continue;
       const r = pairResult(evs[i], evs[j]);
       scores[i] += r.si; scores[j] -= r.si;
@@ -712,7 +737,7 @@ function renderLiveScore(){
   }
   const best = Math.max(...scores);
   let html = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><div class="ls-rows">';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const h = state.cur.hands[i];
     const n = h.top.length + h.mid.length + h.bot.length;
     let st;
@@ -725,8 +750,8 @@ function renderLiveScore(){
       '<b>' + escapeHtml(state.names[i]) + '</b> ' + st +
       '<span class="ls-score">' + sc + '</span></div>';
   }
-  html += '</div><p class="muted" style="margin:8px 0 0">' + (fullCount === 4
-    ? 'Все 4 расклада готовы — очки окончательные.'
+  html += '</div><p class="muted" style="margin:8px 0 0">' + (fullCount === seats()
+    ? 'Все расклады готовы — очки окончательные.'
     : 'Считается между готовыми (13 карт) игроками; фол — −6 каждому сопернику.') + '</p></div>';
   box.innerHTML = html;
 }
@@ -734,10 +759,11 @@ function renderLiveScore(){
 /* ───────────────────────── подсчёт раздачи ───────────────────────── */
 function calculateDeal(hands){
   const evs = hands.map(evalHand);
-  const scores = [0, 0, 0, 0];
+  const N = hands.length;
+  const scores = Array(N).fill(0);
   const pairs = [];
-  for (let i = 0; i < 4; i++){
-    for (let j = i + 1; j < 4; j++){
+  for (let i = 0; i < N; i++){
+    for (let j = i + 1; j < N; j++){
       const r = pairResult(evs[i], evs[j]);
       pairs.push({i, j, si: r.si, detail: r.detail});
       scores[i] += r.si;
@@ -749,21 +775,57 @@ function calculateDeal(hands){
 
 /* ───────────────────────── состояние ───────────────────────── */
 const STORE_KEY = 'ofc.v1';
-const COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)'];
+const COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)'];
+const CHART_COLORS = ['#e8b32a', '#3a7bd5', '#e8e8e8', '#d64545', '#4caf50', '#e08a3a', '#9b6bd6', '#2fb8b8'];
 const SEATS = ['Жёлтая · BLIND', 'Синяя · LITTLE BLIND', 'Белая · DEALER', 'Красная · ALL IN'];
 
 function blankHand(){ return {top:[], mid:[], bot:[]}; }
-function blankHands(){ return [blankHand(), blankHand(), blankHand(), blankHand()]; }
+function seats(){ return (state && state.seats) || 4; }
+function blankHands(n){
+  const k = n || seats();
+  const a = [];
+  for (let i = 0; i < k; i++) a.push(blankHand());
+  return a;
+}
 
 let state = {
+  seats: 4,
   names: ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'],
   deals: [],
   host: null,
   startedAt: null,
   profiles: [{photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}],
   closed: [],
-  cur: {hands: blankHands(), active: 0, line: 'top'},
+  cur: {hands: blankHands(4), active: 0, line: 'top'},
 };
+
+// приводит state к согласованному виду: seats 2..8, массивы игроков одной длины
+function normalizeState(){
+  let n = parseInt(state.seats, 10);
+  if (!(n >= MIN_SEATS && n <= MAX_SEATS)) n = Array.isArray(state.names) ? state.names.length : 4;
+  n = Math.max(MIN_SEATS, Math.min(MAX_SEATS, n || 4));
+  state.seats = n;
+  if (!Array.isArray(state.names)) state.names = [];
+  while (state.names.length < n) state.names.push('Игрок ' + (state.names.length + 1));
+  if (state.names.length > n) state.names = state.names.slice(0, n);
+  if (!state.cur || !Array.isArray(state.cur.hands)) state.cur = {hands: [], active: 0, line: 'top', fixes: []};
+  while (state.cur.hands.length < n) state.cur.hands.push(blankHand());
+  if (state.cur.hands.length > n) state.cur.hands = state.cur.hands.slice(0, n);
+  state.cur.hands = state.cur.hands.map(h => ({
+    top: Array.isArray(h && h.top) ? h.top : [],
+    mid: Array.isArray(h && h.mid) ? h.mid : [],
+    bot: Array.isArray(h && h.bot) ? h.bot : [],
+  }));
+  if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
+  if (!state.cur.line) state.cur.line = 'top';
+  if (state.cur.active == null || state.cur.active < 0 || state.cur.active >= n) state.cur.active = 0;
+  if (!Array.isArray(state.deals)) state.deals = [];
+  if (state.host === undefined) state.host = null;
+  if (state.host != null && (state.host < 0 || state.host >= n)) state.host = null;
+  if (state.startedAt === undefined) state.startedAt = null;
+  ensureClosed();
+  ensureProfiles();
+}
 
 function load(){
   try{
@@ -771,14 +833,7 @@ function load(){
     if (raw){
       const d = JSON.parse(raw);
       state = Object.assign(state, d);
-      if (!state.cur || !state.cur.hands || state.cur.hands.length !== 4) state.cur = {hands: blankHands(), active: 0, line: 'top', fixes: []};
-    if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
-      if (!state.deals) state.deals = [];
-      if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
-      if (state.host === undefined) state.host = null;
-      if (state.startedAt === undefined) state.startedAt = null;
-      ensureClosed();
-      ensureProfiles();
+      normalizeState();
     }
   }catch(e){ console.warn('load fail', e); }
 }
@@ -788,7 +843,7 @@ function saveLocal(){
 
 /* ───────────────────────── кто я + общее состояние ───────────────────────── */
 const WHO_KEY = 'ofc.who';
-let who = null;            // {type:'player', idx:0..3} | {type:'guest'}
+let who = null;            // {type:'player', idx:0..7} | {type:'guest'}
 let remoteRev = 0;
 let pushTimer = null;
 let pendingPush = false;
@@ -809,7 +864,7 @@ function ensureClosed(){
 
 function ensureProfiles(){
   const old = Array.isArray(state.profiles) ? state.profiles : [];
-  state.profiles = [0, 1, 2, 3].map(i => {
+  state.profiles = Array.from({length: seats()}, (_, i) => {
     const p = old[i] || {};
     return {photo: typeof p.photo === 'string' ? p.photo : '', tg: typeof p.tg === 'string' ? p.tg : ''};
   });
@@ -860,14 +915,7 @@ function applyRemote(rev, st){
   if (st){
     const copy = JSON.parse(JSON.stringify(st));
     state = Object.assign(state, copy);
-    if (!state.cur || !state.cur.hands || state.cur.hands.length !== 4) state.cur = {hands: blankHands(), active: 0, line: 'top', fixes: []};
-    if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
-    if (!state.deals) state.deals = [];
-    if (!state.names || state.names.length !== 4) state.names = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
-    if (state.host === undefined) state.host = null;
-    if (state.startedAt === undefined) state.startedAt = null;
-    ensureClosed();
-    ensureProfiles();
+    normalizeState();
   }
   if (who && who.type === 'player' && !isHost()) state.cur.active = who.idx;
   saveLocal();
@@ -917,7 +965,7 @@ async function pollState(){
 function renderLogin(){
   const box = $('login-buttons');
   box.innerHTML = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const b = el('button', 'btn login-player');
     b.innerHTML = '<span class="pchip" style="background:' + COLORS[i] + '"></span>' + escapeHtml(state.names[i]) +
       (state.host === i ? ' <span class="muted">· ведущий</span>' : '');
@@ -972,15 +1020,11 @@ function sortCards(arr){ return arr.slice().sort((a, b) => (cRankNum(b) - cRankN
 
 /* ───────────────────────── рендер: раздача ───────────────────────── */
 function activeHand(){ return state.cur.hands[state.cur.active]; }
-function usedCards(except){ // все карты, занятые в других слотах
-  const used = new Map(); // card -> [player,line]
-  state.cur.hands.forEach((h, pi) => {
-    ['top', 'mid', 'bot'].forEach(ln => {
-      h[ln].forEach(c => used.set(c, [pi, ln]));
-    });
-  });
-  if (except) except.forEach(c => used.delete(c));
-  return used;
+function deckLimit(){ return seats() > 4 ? 2 : 1; }   // 5+ игроков — двойная колода
+function cardTotals(){ // сколько копий каждой карты стоит в раздаче
+  const cnt = new Map();
+  state.cur.hands.forEach(h => ['top', 'mid', 'bot'].forEach(ln => h[ln].forEach(c => cnt.set(c, (cnt.get(c) || 0) + 1))));
+  return cnt;
 }
 
 function chipStyle(i){
@@ -992,7 +1036,7 @@ function chipStyle(i){
 function renderPlayersRow(){
   const row = $('players-row');
   row.innerHTML = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const h = state.cur.hands[i];
     const n = h.top.length + h.mid.length + h.bot.length;
     const d = el('div', 'pcard' + (state.cur.active === i ? ' on' : ''));
@@ -1058,13 +1102,13 @@ function updateCalcBtn(){
   const allFull = state.cur.hands.every(h2 => h2.top.length === 3 && h2.mid.length === 5 && h2.bot.length === 5);
   $('btn-calc').disabled = !allFull;
   const n = state.cur.hands.reduce((s, h2) => s + h2.top.length + h2.mid.length + h2.bot.length, 0);
-  $('btn-calc').textContent = allFull ? 'Рассчитать раздачу' : 'Рассчитать раздачу (' + n + '/52)';
+  $('btn-calc').textContent = allFull ? 'Рассчитать раздачу' : 'Рассчитать раздачу (' + n + '/' + (seats() * 13) + ')';
 }
 
 function renderAllHands(){
   const box = $('all-hands');
   box.innerHTML = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const h = state.cur.hands[i];
     const ev = evalHand(h);
     const n = h.top.length + h.mid.length + h.bot.length;
@@ -1198,30 +1242,25 @@ function renderDeck(){
   const deck = $('deck');
   deck.innerHTML = '';
   const h = activeHand();
-  const mine = new Set([...h.top, ...h.mid, ...h.bot]);
-  const allUsed = usedCards(null);
-  const line = state.cur.line;
-  const maxLen = line === 'top' ? 3 : 5;
+  const li = deckLimit();
+  const totals = cardTotals();
+  const mineCnt = (c) => ['top', 'mid', 'bot'].reduce((n, ln) => n + h[ln].filter(x => x === c).length, 0);
+  const hint = $('deck-hint');
+  if (hint) hint.textContent = li > 1
+    ? 'двойная колода: до 2 копий каждой карты; убрать карту — тапом по карте в раскладе'
+    : 'тап по карте — добавить в активную линию';
 
   ['s', 'h', 'd', 'c'].forEach(s => {
     for (let r = 0; r < 13; r++){
       const c = RANKS[r] + s;
-      const b = el('button', 'card' + (isRed(c) ? ' red' : '') + (mine.has(c) ? ' mine' : '') + (allUsed.has(c) && !mine.has(c) ? ' used' : ''), cardHtml(c));
+      const used = totals.get(c) || 0;
+      const inMine = mineCnt(c) > 0;
+      const b = el('button', 'card' + (isRed(c) ? ' red' : '') + (inMine ? ' mine' : '') + (used >= li && !inMine ? ' used' : ''),
+        cardHtml(c) + (li > 1 && used > 0 ? '<span class="cc">×' + used + '</span>' : ''));
       b.dataset.card = c;
-      if (allUsed.has(c) && !mine.has(c)){ b.disabled = true; }
-      else if (mine.has(c)){
-        // своя карта — тап убирает её из линии
+      if (used < li){
+        // есть свободная копия — тап добавляет её в активную линию
         b.onclick = () => {
-          ['top', 'mid', 'bot'].forEach(ln2 => {
-            const k = h[ln2].indexOf(c);
-            if (k >= 0){ h[ln2].splice(k, 1); state.cur.line = ln2; }
-          });
-          save(); renderDeal();
-        };
-      }
-      else {
-        b.onclick = () => {
-          if (h[state.cur.line].includes(c)) return;
           const lim0 = state.cur.line === 'top' ? 3 : 5;
           if (h[state.cur.line].length >= lim0){
             const nl = firstEmptyLine(h);
@@ -1242,6 +1281,17 @@ function renderDeck(){
           }
           save(); renderDeal();
         };
+      } else if (inMine){
+        // лимит копий исчерпан: тап убирает одну копию из руки
+        b.onclick = () => {
+          for (const ln2 of ['top', 'mid', 'bot']){
+            const k = h[ln2].indexOf(c);
+            if (k >= 0){ h[ln2].splice(k, 1); state.cur.line = ln2; break; }
+          }
+          save(); renderDeal();
+        };
+      } else {
+        b.disabled = true;
       }
       deck.appendChild(b);
     }
@@ -1258,7 +1308,7 @@ $('btn-calc').onclick = () => {
   const hands = state.cur.hands;
   const r = calculateDeal(hands);
   let rows = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const ev = r.evs[i];
     const sc = r.scores[i];
     const lines = ev.complete
@@ -1297,7 +1347,7 @@ $('btn-calc').onclick = () => {
 /* ручной ввод очков */
 $('btn-manual').onclick = () => {
   let inputs = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     inputs += '<label>' + escapeHtml(state.names[i]) + '<input type="number" step="1" id="manual-' + i + '" value="0"></label>';
   }
   openModal(
@@ -1309,7 +1359,7 @@ $('btn-manual').onclick = () => {
     '<button class="btn primary" id="btn-manual-save">Сохранить раздачу</button></div>'
   );
   $('btn-manual-save').onclick = () => {
-    const vals = [0, 1, 2, 3].map(i => parseInt($('manual-' + i).value, 10) || 0);
+    const vals = Array.from({length: seats()}, (_, i) => parseInt($('manual-' + i).value, 10) || 0);
     const sum = vals.reduce((a, b) => a + b, 0);
     if (sum !== 0){
       $('manual-err').textContent = 'Сумма очков = ' + sum + ', должна быть 0.';
@@ -1377,9 +1427,9 @@ function renderTimeBlock(){
   const total = tt.total || 1;
   let bar = '<div class="ts-bar">';
   tt.rows.forEach(r => {
-    const sc2 = deals[r.i].scores || [0, 0, 0, 0];
+    const sc2 = deals[r.i].scores || [];
     let wi = 0;
-    for (let k = 1; k < 4; k++) if (sc2[k] > sc2[wi]) wi = k;
+    for (let k = 1; k < sc2.length; k++) if (sc2[k] > sc2[wi]) wi = k;
     const bg = sc2[wi] > 0 ? COLORS[wi] : '#4a5568';
     const tip = 'Раунд ' + (r.i + 1) + ': ' + fmtClock(r.from, true) + ' → ' + fmtClock(r.to, true) + ' · ' + fmtDur(r.ms);
     const share = r.ms / total;
@@ -1392,7 +1442,7 @@ function renderTimeBlock(){
 
 /* ───────────────────────── архив закрытых серий и статистика ───────────────────────── */
 const LINE_LABEL = {top: 'верх', mid: 'средняя', bot: 'нижняя'};
-const MEDALS = ['🥇', '🥈', '🥉', '4'];
+const MEDALS = ['🥇', '🥈', '🥉', '4', '5', '6', '7', '8'];
 
 function buildSeriesRecord(deals, names, startedAt, id){
   const rec = {
@@ -1402,14 +1452,18 @@ function buildSeriesRecord(deals, names, startedAt, id){
     endedAt: deals.length ? deals[deals.length - 1].ts : null,
     durationMs: 0,
     rounds: deals.length,
-    totals: [0, 0, 0, 0],
-    players: [0, 1, 2, 3].map(() => ({rounds: 0, royal: 0, fouls: 0, best: 0, wins: 0})),
+    totals: [],
+    players: [],
     combos: {},
     deals: []
   };
+  const N = rec.names.length;
+  rec.totals = Array(N).fill(0);
+  rec.players = Array.from({length: N}, () => ({rounds: 0, royal: 0, fouls: 0, best: 0, wins: 0}));
   let prev = rec.startedAt || (deals.length ? deals[0].ts : null);
   deals.forEach(d => {
-    const sc = (d.scores || [0, 0, 0, 0]).slice();
+    const sc = (d.scores || []).slice(0, N);
+    while (sc.length < N) sc.push(0);
     rec.deals.push({ts: d.ts, scores: sc, fixes: (d.fixes || []).length});
     if (prev != null) rec.durationMs += Math.max(0, d.ts - prev);
     prev = d.ts;
@@ -1418,20 +1472,20 @@ function buildSeriesRecord(deals, names, startedAt, id){
       rec.players[i].rounds++;
       if (v > rec.players[i].best) rec.players[i].best = v;
     });
-    (d.hands || []).map(evalHand).forEach((ev, i) => {
+    (d.hands || []).slice(0, N).map(evalHand).forEach((ev, i) => {
       if (!ev.complete) return;
       if (!ev.valid){ rec.players[i].fouls++; return; }
       rec.players[i].royal += ev.royal;
       ['top', 'mid', 'bot'].forEach(ln => {
         const evL = ev.lines[ln].ev;
         const key = ln + ':' + (ln === 'top' ? NAMES3[evL.k] : NAMES5[evL.k]);
-        if (!rec.combos[key]) rec.combos[key] = [0, 0, 0, 0];
-        rec.combos[key][i]++;
+        if (!rec.combos[key]) rec.combos[key] = Array(N).fill(0);
+        if (i < rec.combos[key].length) rec.combos[key][i]++;
       });
     });
   });
   let wi = 0;
-  for (let k = 1; k < 4; k++) if (rec.totals[k] > rec.totals[wi]) wi = k;
+  for (let k = 1; k < rec.totals.length; k++) if (rec.totals[k] > rec.totals[wi]) wi = k;
   rec.winner = wi;
   rec.players[wi].wins = 1;
   return rec;
@@ -1471,6 +1525,8 @@ function renderStats(){
     return;
   }
   const names = state.names;
+  const N = Math.max(names.length, ...series.map(x => (x.totals || []).length || 0));
+  const nm = i => names[i] || ('Игрок ' + (i + 1));
   const closedCount = series.filter(x => x.id !== 'cur').length;
   const roundsAll = series.reduce((a, x) => a + x.rounds, 0);
   const durAll = series.reduce((a, x) => a + (x.durationMs || 0), 0);
@@ -1490,7 +1546,7 @@ function renderStats(){
       '<td>' + dateStr + '</td>' +
       '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
       '<td>' + x.rounds + '</td>' +
-      '<td>' + escapeHtml(names[x.winner]) + ' <b>' + (x.totals[x.winner] > 0 ? '+' : '') + x.totals[x.winner] + '</b></td>' +
+      '<td>' + escapeHtml(((x.names && x.names[x.winner]) || names[x.winner] || ('Игрок ' + (x.winner + 1)))) + ' <b>' + (x.totals[x.winner] > 0 ? '+' : '') + x.totals[x.winner] + '</b></td>' +
       '<td class="num">' + (x.deals || []).reduce((a, dd) => a + (dd.fixes || 0), 0) + '</td>' +
       x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
       '</tr>';
@@ -1498,9 +1554,10 @@ function renderStats(){
   h += '</tbody></table></div></div>';
 
   // ── Игроки
-  const agg = [0, 1, 2, 3].map(i => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: 0, wins: 0}));
+  const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: 0, wins: 0}));
   series.forEach(x => {
-    for (let i = 0; i < 4; i++){
+    for (let i = 0; i < N; i++){
+      if (!(x.totals && i < x.totals.length)) continue;
       const pl = (x.players && x.players[i]) || {};
       agg[i].series++;
       agg[i].rounds += pl.rounds || x.rounds;
@@ -1516,7 +1573,7 @@ function renderStats(){
     '<th>Игрок</th><th>Серий</th><th>Раундов</th><th>Очки</th><th>Среднее</th><th>Победы в сериях</th>' +
     '<th>Лучший раунд</th><th>Роялти</th><th>Фолы</th></tr></thead><tbody>';
   agg.slice().sort((a, b) => b.total - a.total).forEach(a => {
-    h += '<tr><td>' + escapeHtml(names[a.i]) + '</td>' +
+    h += '<tr><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + a.rounds + '</td>' +
       '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
@@ -1534,7 +1591,7 @@ function renderStats(){
     '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Среднее за раунд</th>' +
     '<th>Очки всего</th><th>Победы в сериях</th></tr></thead><tbody>';
   rated.forEach((a, k) => {
-    h += '<tr><td>' + MEDALS[k] + '</td><td>' + escapeHtml(names[a.i]) + '</td>' +
+    h += '<tr><td>' + (MEDALS[k] || (k + 1)) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num"><b>' + a.avg.toFixed(2) + '</b></td>' +
       '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td>' +
       '<td class="num">' + a.wins + '</td></tr>';
@@ -1544,8 +1601,8 @@ function renderStats(){
   // ── Комбинации
   const combos = {};
   series.forEach(x => Object.keys(x.combos || {}).forEach(k => {
-    if (!combos[k]) combos[k] = [0, 0, 0, 0];
-    x.combos[k].forEach((v, i) => { combos[k][i] += v; });
+    if (!combos[k]) combos[k] = Array(N).fill(0);
+    x.combos[k].forEach((v, i) => { if (i < N) combos[k][i] += v; });
   }));
   const crows = Object.keys(combos).map(k => {
     const arr = combos[k];
@@ -1558,7 +1615,7 @@ function renderStats(){
     h += '<p class="muted" style="margin:0">Пока нет завершённых раздач с картами.</p>';
   } else {
     h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Комбинация</th>' +
-      names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '<th>Всего</th><th>Доля</th></tr></thead><tbody>';
+      Array.from({length: N}, (_, j) => '<th>' + escapeHtml(nm(j)) + '</th>').join('') + '<th>Всего</th><th>Доля</th></tr></thead><tbody>';
     crows.forEach(r => {
       const [ln, tp] = r.k.split(':');
       h += '<tr><td>' + (LINE_LABEL[ln] || ln) + ' · ' + escapeHtml(tp) + '</td>' +
@@ -1575,18 +1632,20 @@ function renderStats(){
 function renderSeries(){
   const deals = state.deals;
   $('series-count').textContent = deals.length ? ('раздач: ' + deals.length) : 'нет раздач';
-  const totals = [0, 0, 0, 0], best = [null, null, null, null], worst = [null, null, null, null];
-  const cum = [[0], [0], [0], [0]];
+  const NS = seats();
+  const totals = Array(NS).fill(0), best = Array(NS).fill(null), worst = Array(NS).fill(null);
+  const cum = Array.from({length: NS}, () => [0]);
   deals.forEach((d, idx) => {
-    d.scores.forEach((s, i) => {
+    for (let i = 0; i < NS; i++){
+      const s = (d.scores && d.scores[i]) || 0;
       totals[i] += s;
       cum[i].push(totals[i]);
       if (best[i] === null || s > best[i]) best[i] = s;
       if (worst[i] === null || s < worst[i]) worst[i] = s;
-    });
+    }
   });
   let t = '<thead><tr><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th><th class="num">Среднее</th><th class="num">Лучшая</th><th class="num">Худшая</th></tr></thead><tbody>';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const n = deals.length || 1;
     t += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
       '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' + (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td>' +
@@ -1652,8 +1711,8 @@ function renderChart(cum){
   let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '">';
   svg += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="none"/>';
   svg += '<line x1="' + P + '" y1="' + y(0) + '" x2="' + (W - P) + '" y2="' + y(0) + '" stroke="#3a475c" stroke-dasharray="4 4"/>';
-  const colors = ['#e8b32a', '#3a7bd5', '#e8e8e8', '#d64545'];
-  for (let p = 0; p < 4; p++){
+  const colors = CHART_COLORS;
+  for (let p = 0; p < cum.length; p++){
     const pts = cum[p].map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
     svg += '<polyline fill="none" stroke="' + colors[p] + '" stroke-width="2.5" points="' + pts + '"/>';
     const lx = x(n - 1), ly = y(cum[p][n - 1]);
@@ -1661,15 +1720,15 @@ function renderChart(cum){
   }
   svg += '</svg>';
   let legend = '<div class="row" style="gap:12px; margin-top:6px; font-size:13px;">';
-  for (let p = 0; p < 4; p++){
-    legend += '<span><b style="color:' + colors[p] + '">━</b> ' + escapeHtml(state.names[p]) + '</span>';
+  for (let p = 0; p < cum.length; p++){
+    legend += '<span><b style="color:' + colors[p] + '">━</b> ' + escapeHtml(state.names[p] || ('Игрок ' + (p + 1))) + '</span>';
   }
   legend += '</div>';
   return svg + legend;
 }
 
 /* ───────────────────────── имена игроков: общее хранилище ───────────────────────── */
-const DEFAULT_NAMES = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4'];
+const DEFAULT_NAMES = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4', 'Игрок 5', 'Игрок 6', 'Игрок 7', 'Игрок 8'];
 let namesTimer = null;
 
 function syncNamesToServer(){
@@ -1684,7 +1743,7 @@ async function loadNamesFromServer(){
   try{
     const r = await fetch('/api/names', { cache: 'no-store' });
     const d = await r.json();
-    const srv = (d && Array.isArray(d.names) && d.names.length === 4) ? d.names : null;
+    const srv = (d && Array.isArray(d.names) && d.names.length === seats()) ? d.names : null;
     const isDefault = state.names.every((n, i) => !n || n === DEFAULT_NAMES[i]);
     if (srv && isDefault && JSON.stringify(srv) !== JSON.stringify(state.names)){
       state.names = srv; save(); renderAll();
@@ -1695,10 +1754,55 @@ async function loadNamesFromServer(){
 }
 
 /* ───────────────────────── игроки / настройки ───────────────────────── */
+function setSeats(n){
+  n = Math.max(MIN_SEATS, Math.min(MAX_SEATS, parseInt(n, 10) || 4));
+  const old = seats();
+  if (n === old) return;
+  if (n < old){
+    const hasCards = state.cur.hands.slice(n).some(h => h.top.length + h.mid.length + h.bot.length);
+    const hasDeals = (state.deals || []).some(d => (d.scores || []).length > n);
+    if ((hasCards || hasDeals) &&
+        !confirm('У игроков ' + (n + 1) + '–' + old + ' есть карты в текущей раздаче или очки в серии — они пропадут. Уменьшить число игроков?')) return;
+  }
+  state.seats = n;
+  while (state.names.length < n) state.names.push('Игрок ' + (state.names.length + 1));
+  state.names = state.names.slice(0, n);
+  while (state.cur.hands.length < n) state.cur.hands.push(blankHand());
+  state.cur.hands = state.cur.hands.slice(0, n);
+  if (n < old){
+    (state.deals || []).forEach(d => { if (Array.isArray(d.scores) && d.scores.length > n) d.scores = d.scores.slice(0, n); });
+  }
+  ensureProfiles();
+  if (state.host != null && state.host >= n) state.host = null;
+  if (who && who.type === 'player' && who.idx >= n){
+    who = null;
+    try{ localStorage.removeItem(WHO_KEY); }catch(e){}
+  }
+  if (state.cur.active >= n) state.cur.active = 0;
+  save(); syncNamesToServer(); applyRole(); renderPlayers();
+}
+
+function renderSeatsBlock(){
+  const box = $('seats-edit');
+  if (!box) return;
+  box.innerHTML = '';
+  for (let n = MIN_SEATS; n <= MAX_SEATS; n++){
+    const b = el('button', 'btn small' + (n === seats() ? ' primary' : ''), String(n));
+    b.disabled = isGuest();
+    if (!isGuest()) b.onclick = () => setSeats(n);
+    box.appendChild(b);
+  }
+  const note = $('seats-note');
+  if (note) note.textContent = seats() > 4
+    ? 'Сейчас ' + seats() + ' игроков — двойная колода: каждая карта может встретиться дважды (до 2 копий на раздачу), дубли в одной линии считаются как пара/сет/каре.'
+    : 'Сейчас ' + seats() + ' игрока — одна колода, карты в раздаче не повторяются.';
+}
+
 function renderPlayers(){
+  renderSeatsBlock();
   const box = $('names-edit');
   box.innerHTML = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const wrap = el('div', 'row', '');
     wrap.style.marginBottom = '8px';
     const chip = el('div', 'pchip');
@@ -1709,7 +1813,7 @@ function renderPlayers(){
     inp.oninput = () => { state.names[i] = inp.value; save(); renderPlayersRow(); renderSeries(); syncNamesToServer(); };
     wrap.appendChild(chip);
     wrap.appendChild(inp);
-    const seat = el('span', 'muted', SEATS[i].split('· ')[1]);
+    const seat = el('span', 'muted', SEATS[i] ? SEATS[i].split('· ')[1] : ('место ' + (i + 1)));
     seat.style.width = '110px';
     wrap.appendChild(seat);
     box.appendChild(wrap);
@@ -1749,7 +1853,7 @@ function renderProfiles(){
   if (!box) return;
   ensureProfiles();
   box.innerHTML = '';
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const p = state.profiles[i];
     const can = canEditProfile(i);
     const row = el('div', 'prof-row');
@@ -1793,9 +1897,10 @@ function renderProfiles(){
 function resultsText(){
   const deals = state.deals || [];
   const tt = dealTimings();
-  const totals = [0, 0, 0, 0];
-  deals.forEach(d => (d.scores || []).forEach((v, i) => { totals[i] += v; }));
-  const order = [0, 1, 2, 3].sort((a, b) => totals[b] - totals[a]);
+  const NR = seats();
+  const totals = Array(NR).fill(0);
+  deals.forEach(d => (d.scores || []).forEach((v, i) => { if (i < NR) totals[i] += v; }));
+  const order = Array.from({length: NR}, (_, i) => i).sort((a, b) => totals[b] - totals[a]);
   const lines = ['🃏 OFC — итоги серии'];
   if (!deals.length){
     lines.push('Раздач пока нет.');
@@ -1812,9 +1917,9 @@ function resultsText(){
   lines.push('');
   lines.push('Раунды:');
   tt.rows.forEach(r => {
-    const sc2 = deals[r.i].scores || [0, 0, 0, 0];
+    const sc2 = (deals[r.i].scores || []).slice(0, NR);
     lines.push(' ' + (r.i + 1) + ') ' + fmtClock(r.from) + '→' + fmtClock(r.to) + ' (' + fmtDur(r.ms) + '): ' +
-      sc2.map((v, i) => state.names[i].split(' ')[0] + ' ' + (v > 0 ? '+' : '') + v).join(', '));
+      sc2.map((v, i) => (state.names[i] || ('Игрок ' + (i + 1))).split(' ')[0] + ' ' + (v > 0 ? '+' : '') + v).join(', '));
   });
   return lines.join('\n');
 }
@@ -1844,7 +1949,7 @@ function renderHostBlock(){
   if (!box) return;
   box.innerHTML = '';
   const canPick = who && who.type === 'player' && (state.host === null || state.host === who.idx);
-  for (let i = 0; i < 4; i++){
+  for (let i = 0; i < seats(); i++){
     const cur = state.host === i;
     const b = el('button', 'btn' + (cur ? ' primary' : ''), escapeHtml(state.names[i]) + (cur ? ' · ведущий' : ''));
     b.disabled = !canPick;
@@ -1881,13 +1986,16 @@ $('file-import').onchange = (e) => {
     try{
       const d = JSON.parse(rd.result);
       if (!d || !Array.isArray(d.deals)) throw new Error('неверный формат');
-      state.names = d.names && d.names.length === 4 ? d.names : state.names;
+      if (Array.isArray(d.names) && d.names.length >= MIN_SEATS && d.names.length <= MAX_SEATS){
+        state.names = d.names; state.seats = d.names.length;
+      }
+      if (d.seats) state.seats = d.seats;
       state.deals = d.deals;
       if (Array.isArray(d.closed)) state.closed = d.closed;
       if (d.startedAt !== undefined) state.startedAt = d.startedAt;
       if (Array.isArray(d.profiles)) state.profiles = d.profiles;
       if (d.host !== undefined) state.host = d.host;
-      ensureClosed(); ensureProfiles();
+      normalizeState();
       save(); renderAll();
       alert('Импортировано раздач: ' + d.deals.length);
     }catch(err){ alert('Ошибка импорта: ' + err.message); }
@@ -1965,7 +2073,7 @@ function showRecognized(d){
       // игрок видит только своё имя — выбор делается тапом по карточке
       opts = '<option value="' + meNow + '" selected>' + escapeHtml(state.names[meNow]) + '</option>';
     } else {
-      for (let k = 0; k < 4; k++){
+      for (let k = 0; k < seats(); k++){
         opts += '<option value="' + k + '"' + (k === def ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
       }
     }
@@ -2120,7 +2228,7 @@ function renderAll(){
 /* ───────────────────────── запуск ───────────────────────── */
 load();
 try{ who = JSON.parse(localStorage.getItem(WHO_KEY) || 'null'); }catch(e){ who = null; }
-if (who && who.type === 'player' && !(who.idx >= 0 && who.idx <= 3)) who = null;
+if (who && who.type === 'player' && !(who.idx >= 0 && who.idx < seats())) who = null;
 if (who && who.type !== 'player' && who.type !== 'guest') who = null;
 applyRole();
 if (!who){ renderLogin(); $('login-overlay').classList.remove('hidden'); }
