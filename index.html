@@ -1496,6 +1496,10 @@ function closeSeries(){
   const deals = state.deals || [];
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
   if (!confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
+  const text = resultsText();
+  ensureProfiles();
+  const ids = state.profiles.map(p => (p.tg || '').trim());
+  const recipients = Array.from(new Set(ids.filter(tg => /^-?\d{5,}$/.test(tg))));
   ensureClosed();
   const rec = buildSeriesRecord(deals, state.names, state.startedAt);
   rec.no = state.closed.length + 1;
@@ -1506,6 +1510,16 @@ function closeSeries(){
   renderAll();
   renderStats();
   switchView('stats');
+  if (recipients.length){
+    Promise.all(recipients.map(async chat_id => {
+      const r = await fetch('/api/tg-send', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({chat_id, text})});
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'ошибка Telegram');
+      return chat_id;
+    })).then(sent => alert('Итог доставлен через Telegram: ' + sent.length + ' из ' + recipients.length + ' адресатов.'))
+      .catch(() => alert('Серия закрыта и сохранена. Не удалось подтвердить отправку всем адресатам; повторите через «Поделиться».'));
+  }
 }
 
 $('btn-close-series').onclick = closeSeries;
