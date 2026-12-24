@@ -214,8 +214,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .recog-head{display:flex; gap:8px; justify-content:space-between; align-items:center;}
 .recog-head .who{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px;}
 .recog-head select{flex:0 0 auto;}
-.recog-card.c0{border-left-color:var(--c0);} .recog-card.c1{border-left-color:var(--c1);}
-.recog-card.c2{border-left-color:var(--c2);} .recog-card.c3{border-left-color:var(--c3);}
 .modal-actions{position:sticky; bottom:0; background:var(--panel); padding:10px 0 0; margin-top:8px; z-index:2;
   border-top:1px solid var(--line);}
 .recog-wrap{padding-bottom:4px;}
@@ -354,7 +352,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <p class="muted" id="seats-note" style="margin-bottom:0"></p>
     </div>
     <div class="panel">
-      <h2>Имена игроков (места и фишки)</h2>
+      <h2>Имена игроков</h2>
       <div id="names-edit"></div>
     </div>
     <div class="panel">
@@ -2180,10 +2178,7 @@ $('btn-new-series').onclick = () => {
 };
 
 /* ───────────────────────── фото стола → распознавание ───────────────────────── */
-const CHIP_TO_PLAYER = { yellow: 0, blue: 1, white: 2, red: 3 };
 const POS_TO_PLAYER  = { top: 0, bottom: 1, left: 2, right: 3 };
-const CHIP_LABEL = { yellow: 'жёлтая', blue: 'синяя', white: 'белая',
-  red: 'красная', unknown: 'фишка не видна' };
 
 function shrinkPhoto(file, maxSide, q){
   return new Promise((resolve, reject) => {
@@ -2227,12 +2222,11 @@ function showRecognized(d){
   let html = '<h2>Распознано с фото</h2>';
   const meTag = (who && who.type === 'player' && !isHost()) ? who.idx : null;
   const hostIdx = (state.host != null && state.host >= 0 && state.host < seats()) ? state.host : 0;
-  // для игрока: его расклад ищем по цвету фишки, иначе по позиции, иначе первый
+  // для игрока: его расклад ищем по позиции (верх/низ/слева/справа), иначе первый
   let mineIdx = null;
   let mineMatch = false;
   if (meTag !== null){
-    players.forEach((p, i) => { if (mineIdx === null && CHIP_TO_PLAYER[p.chip] === meTag) mineIdx = i; });
-    if (mineIdx === null) players.forEach((p, i) => { if (mineIdx === null && POS_TO_PLAYER[p.position] === meTag) mineIdx = i; });
+    players.forEach((p, i) => { if (mineIdx === null && POS_TO_PLAYER[p.position] === meTag) mineIdx = i; });
     mineMatch = mineIdx !== null;
     if (mineIdx === null) mineIdx = 0;
   }
@@ -2240,7 +2234,7 @@ function showRecognized(d){
     ? 'Вы — <b>' + escapeHtml(state.names[meTag]) + '</b>. Ваш расклад отмечен галочкой — применится только он.'
     : 'Вы — <b>' + escapeHtml(state.names[hostIdx]) + '</b>, ведущий. Расклады разложены по кругу начиная с вас — поправьте в списках, если не так. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
   if (meTag !== null && !mineMatch && players.length > 1){
-    html += '<div class="err" style="margin-bottom:8px">На фото несколько раскладов, и ваш не опознан по фишке — взят верхний. Если это не он, сфотографируйте свой расклад отдельно.</div>';
+    html += '<div class="err" style="margin-bottom:8px">На фото несколько раскладов, и ваш не опознан по положению — взят верхний. Если это не он, сфотографируйте свой расклад отдельно.</div>';
   }
   if (d.warnings && d.warnings.length){
     html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
@@ -2257,14 +2251,10 @@ function showRecognized(d){
         opts += '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
       }
     }
-    const chipCls = (CHIP_TO_PLAYER[p.chip] != null) ? ' c' + CHIP_TO_PLAYER[p.chip] : '';
-    const chipTxt = CHIP_LABEL[p.chip] || p.chip || '';
-    const nameTxt = (p.nametext && !chipTxt.includes(p.nametext)) ? ' · ' + escapeHtml(p.nametext) : '';
     const isMine = (meNow !== null && i === mineIdx);
-    html += '<div class="recog-card' + chipCls + (isMine ? ' mine' : '') + '" data-ri="' + i + '">';
+    html += '<div class="recog-card' + (isMine ? ' mine' : '') + '" data-ri="' + i + '">';
     html += '<div class="recog-head">';
-    html += '<div class="who"><b>' + escapeHtml(({top:'верх', bottom:'низ', left:'слева', right:'справа', '?':'?'})[p.position] || p.position) + '</b> ' +
-      '<span class="muted">' + escapeHtml(chipTxt) + nameTxt + '</span>' +
+    html += '<div class="who"><b>' + escapeHtml(({top:'верх', bottom:'низ', left:'слева', right:'справа', '?':'?'})[p.position] || p.position) + '</b>' +
       (meNow !== null && isMine ? '<span class="mine-tag">✓ ваш расклад</span>' : '') + '</div>';
     // игрок не выбирает: он фотографирует свой расклад; список игроков — только у ведущего
     html += (meNow !== null ? '' : '<select class="recog-sel" id="recog-who-' + i + '">' + opts + '</select>') + '</div>';
