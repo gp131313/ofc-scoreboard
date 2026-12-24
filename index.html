@@ -2179,28 +2179,32 @@ function showRecognized(d){
   }
   let html = '<h2>Распознано с фото</h2>';
   const meTag = (who && who.type === 'player' && !isHost()) ? who.idx : null;
+  const hostIdx = (state.host != null && state.host >= 0 && state.host < seats()) ? state.host : 0;
   // для игрока: его расклад ищем по цвету фишки, иначе по позиции, иначе первый
   let mineIdx = null;
+  let mineMatch = false;
   if (meTag !== null){
     players.forEach((p, i) => { if (mineIdx === null && CHIP_TO_PLAYER[p.chip] === meTag) mineIdx = i; });
     if (mineIdx === null) players.forEach((p, i) => { if (mineIdx === null && POS_TO_PLAYER[p.position] === meTag) mineIdx = i; });
+    mineMatch = mineIdx !== null;
     if (mineIdx === null) mineIdx = 0;
   }
   html += '<p class="muted" style="margin-top:0">' + (meTag !== null
-    ? 'Вы — <b>' + escapeHtml(state.names[meTag]) + '</b>. Ваш расклад отмечен галочкой — если это не он, тапните по нужной карточке. Применится только ваша рука.'
-    : 'Проверьте карты и укажите, какому игроку принадлежит расклад. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
+    ? 'Вы — <b>' + escapeHtml(state.names[meTag]) + '</b>. Ваш расклад отмечен галочкой — применится только он.'
+    : 'Вы — <b>' + escapeHtml(state.names[hostIdx]) + '</b>, ведущий. Расклады разложены по кругу начиная с вас — поправьте в списках, если не так. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
+  if (meTag !== null && !mineMatch && players.length > 1){
+    html += '<div class="err" style="margin-bottom:8px">На фото несколько раскладов, и ваш не опознан по фишке — взят верхний. Если это не он, сфотографируйте свой расклад отдельно.</div>';
+  }
   if (d.warnings && d.warnings.length){
     html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
   }
   html += '<div class="recog-grid">';
   players.forEach((p, i) => {
-    const def = (CHIP_TO_PLAYER[p.chip] != null ? CHIP_TO_PLAYER[p.chip] : POS_TO_PLAYER[p.position]) || 0;
     const meNow = meTag;
+    // ведущему расклады по умолчанию разложены по кругу от него самого
+    const def = (hostIdx + i) % seats();
     let opts = '';
-    if (meNow !== null){
-      // игрок видит только своё имя — выбор делается тапом по карточке
-      opts = '<option value="' + meNow + '" selected>' + escapeHtml(state.names[meNow]) + '</option>';
-    } else {
+    if (meNow === null){
       for (let k = 0; k < seats(); k++){
         opts += '<option value="' + k + '"' + (k === def ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
       }
@@ -2213,8 +2217,9 @@ function showRecognized(d){
     html += '<div class="recog-head">';
     html += '<div class="who"><b>' + escapeHtml(({top:'верх', bottom:'низ', left:'слева', right:'справа', '?':'?'})[p.position] || p.position) + '</b> ' +
       '<span class="muted">' + escapeHtml(chipTxt) + nameTxt + '</span>' +
-      (meNow !== null ? '<span class="mine-tag">' + (isMine ? '✓ ваш расклад' : 'тапнуть, если это ваш') + '</span>' : '') + '</div>';
-    html += '<select class="recog-sel" id="recog-who-' + i + '"' + (meNow !== null ? ' disabled' : '') + '>' + opts + '</select></div>';
+      (meNow !== null && isMine ? '<span class="mine-tag">✓ ваш расклад</span>' : '') + '</div>';
+    // игрок не выбирает: он фотографирует свой расклад; список игроков — только у ведущего
+    html += (meNow !== null ? '' : '<select class="recog-sel" id="recog-who-' + i + '">' + opts + '</select>') + '</div>';
     html += '<div class="recog-line" style="margin-top:6px">' +
       '<div><span class="rlab">верх</span>' + rcCards(p.top) + '</div>' +
       '<div><span class="rlab">средняя</span>' + rcCards(p.mid) + '</div>' +
@@ -2225,20 +2230,6 @@ function showRecognized(d){
   html += '<div class="row modal-actions"><button class="btn" onclick="closeModal()">Отмена</button>' +
     '<button class="btn primary" id="btn-apply-recog">Заполнить раздачу</button></div>';
   openModal(html);
-  if (meTag !== null){
-    // выбор своего блока тапом по карточке
-    document.querySelectorAll('#modal .recog-card').forEach(c => {
-      c.onclick = () => {
-        mineIdx = parseInt(c.dataset.ri, 10);
-        document.querySelectorAll('#modal .recog-card').forEach(x => {
-          const on = x === c;
-          x.classList.toggle('mine', on);
-          const t = x.querySelector('.mine-tag');
-          if (t) t.textContent = on ? '✓ ваш расклад' : 'тапнуть, если это ваш';
-        });
-      };
-    });
-  }
   $('btn-apply-recog').onclick = () => {
     const meIdx = (who && who.type === 'player' && !isHost()) ? who.idx : null;
     let picks;
