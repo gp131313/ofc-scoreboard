@@ -488,6 +488,20 @@ def _lan_ip():
     return ''
 
 
+def _public_url():
+    """Публичный https-адрес дашборда: из env OFC_PUBLIC_URL или ~/.hermes/state/ofc-config.json
+    ({"public_url": "https://..."}). По нему браузер может снимать стол сам, не отдавая кадр
+    системной камере (secure context). Нет адреса — пустая строка."""
+    u = os.environ.get('OFC_PUBLIC_URL', '').strip()
+    if not u:
+        try:
+            with open(os.path.expanduser('~/.hermes/state/ofc-config.json'), encoding='utf-8') as f:
+                u = (json.load(f).get('public_url') or '').strip()
+        except Exception:
+            u = ''
+    return u if u.startswith('https://') else ''
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, obj):
         data = json.dumps(obj, ensure_ascii=False).encode()
@@ -529,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
         elif self.path.startswith('/api/info'):
-            self._send(200, {'ok': True, 'lan_ip': _lan_ip()})
+            self._send(200, {'ok': True, 'lan_ip': _lan_ip(), 'public_url': _public_url()})
         elif self.path.startswith('/api/state'):
             d = load_shared_state()
             self._send(200, {'ok': True, 'rev': d['rev'], 'state': d['state']})

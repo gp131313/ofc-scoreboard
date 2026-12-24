@@ -229,6 +229,10 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .modal-box::-webkit-scrollbar{width:8px;}
 .modal-box::-webkit-scrollbar-thumb{background:#2c3748; border-radius:4px;}
 .modal-box::-webkit-scrollbar-track{background:transparent;}
+/* съёмка стола камерой браузера */
+.cam-wrap{background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center;}
+.cam-wrap video{width:100%; height:100%; object-fit:contain; display:block;}
+.cam-note{font-size:12.5px; color:var(--muted); margin:8px 0 10px; text-align:center;}
 /* правила игры */
 .rules-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start;}
 @media (max-width:900px){ .rules-grid{grid-template-columns:1fr;} }
@@ -1424,7 +1428,7 @@ function renderDeck(){
 
 /* ───────────────────────── модальные окна ───────────────────────── */
 function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
-function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; }
+function closeModal(){ stopCamera(); $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
@@ -2382,7 +2386,127 @@ async function runRecognition(photo){
   }
 }
 
-$('btn-photo').onclick = () => $('file-photo').click();
+/* Съёмка стола. В secure context (https/localhost) снимаем прямо в браузере через
+   getUserMedia — снимок уходит только в /api/recognize и не попадает в галерею телефона.
+   Системная камера (input[capture]) на Android сохраняет кадр в память устройства,
+   поэтому она осталась только запасным вариантом. */
+var camStream = null;
+function stopCamera(){
+  if (camStream){
+    camStream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
+    camStream = null;
+  }
+}
+function camAvailable(){
+  return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+function grabFrame(v){
+  return new Promise((resolve, reject) => {
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (!vw || !vh){ reject(new Error('камера ещё не передаёт картинку')); return; }
+    const k = Math.min(1, 2000 / Math.max(vw, vh));
+    const w = Math.round(vw * k), h = Math.round(vh * k);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(v, 0, 0, w, h);
+    cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось снять кадр')), 'image/jpeg', 0.86);
+  });
+}
+function openSystemCamera(){
+  closeModal();
+  $('file-photo').click();
+}
+function openFallbackPhoto(err){
+  stopCamera();
+  const why = (err && err.name === 'NotAllowedError')
+    ? 'Доступ к камере в браузере не разрешён.'
+    : 'Камера в браузере сейчас недоступна.';
+  openModal('<h2>Не получилось снять в приложении</h2>' +
+    '<p class="muted">' + why + ' Системная камера сохранит снимок в галерею телефона.</p>' +
+    '<div class="footer-bar"><button class="btn" onclick="closeModal()">Закрыть</button>' +
+    '<button class="btn primary" id="cam-sys">Снять системной камерой</button></div>');
+  $('cam-sys').onclick = openSystemCamera;
+}
+async function openCamera(){
+  openModal('<h2>Съёмка стола</h2>' +
+    '<div class="cam-wrap"><video id="cam-video" autoplay playsinline muted></video></div>' +
+    '<p class="cam-note">Снимок сразу уйдёт в распознавание — в галерее телефона он не останется.</p>' +
+    '<div class="footer-bar">' +
+      '<button class="btn" id="cam-cancel">Отмена</button>' +
+      '<button class="btn primary" id="cam-shot" disabled>Снять</button>' +
+    '</div>');
+  $('cam-cancel').onclick = () => closeModal();
+  const v = $('cam-video');
+  let stream;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }
+    });
+  }catch(err){
+    console.warn('getUserMedia', err);
+    openFallbackPhoto(err);
+    return;
+  }
+  if (!$('cam-video')){ // окно успели закрыть, пока ждали разрешение
+    stream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
+    return;
+  }
+  camStream = stream;
+  v.srcObject = camStream;
+  try{
+    if (!(v.readyState >= 2 && v.videoWidth)){
+      await new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error('камера не ответила')), 8000);
+        v.onloadedmetadata = () => { clearTimeout(t); res(); };
+      });
+    }
+  }catch(err){
+    openFallbackPhoto(err);
+    return;
+  }
+  if (!$('cam-shot')) return;
+  const shot = $('cam-shot');
+  shot.disabled = false;
+  shot.onclick = async () => {
+    shot.disabled = true;
+    let photo;
+    try{
+      photo = await grabFrame(v);
+    }catch(err){
+      shot.disabled = false;
+      toast('Не удалось снять кадр: ' + (err.message || err));
+      return;
+    }
+    closeModal(); // останавливает поток
+    lastRecognitionPhoto = photo;
+    await runRecognition(photo);
+  };
+}
+async function photoSecureUrl(){
+  if (location.protocol === 'https:') return null;
+  try{
+    const r = await fetch('/api/info', {cache: 'no-store'});
+    const d = await r.json();
+    return (d && d.public_url) ? d.public_url : null;
+  }catch(e){ return null; }
+}
+async function openHttpPhotoHint(){
+  const su = await photoSecureUrl();
+  if (!su){ $('file-photo').click(); return; }
+  openModal('<h2>Чтобы фото не копились в галерее</h2>' +
+    '<p class="muted">Приложение открыто по адресу <b>' + escapeHtml(location.host) + '</b> — браузер отдаёт съёмку системной камере, и каждый снимок остаётся в памяти телефона. По защищённому адресу съёмка идёт прямо в приложении и снимок нигде не сохраняется.</p>' +
+    '<p class="muted" style="word-break:break-all"><b>' + escapeHtml(su) + '</b></p>' +
+    '<div class="footer-bar"><button class="btn" onclick="closeModal()">Отмена</button>' +
+    '<button class="btn primary" id="photo-https">Открыть по https</button></div>' +
+    '<button class="btn small" id="photo-sys" style="margin-top:8px;width:100%">Всё равно снять системной камерой</button>');
+  $('photo-https').onclick = () => { location.href = su; };
+  $('photo-sys').onclick = openSystemCamera;
+}
+$('btn-photo').onclick = () => {
+  if (camAvailable()) openCamera();
+  else openHttpPhotoHint();
+};
 $('file-photo').onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
