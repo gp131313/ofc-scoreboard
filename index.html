@@ -61,7 +61,7 @@ button{font-family:inherit;}
 .card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
 /* кикер: карта не из комбинации, но решающая при равных старших */
 .card.kick{outline:2px dashed #7fd4ff; outline-offset:1px; box-shadow:inset 0 0 0 999px rgba(127,212,255,.14);}
-.ah-combo{font-size:13px; font-weight:600; color:var(--txt); margin-left:4px;}
+.ah-combo{font-size:12px; font-weight:600; color:var(--txt); margin-left:4px;}
 .ah-combo.pend{color:var(--accent);}
 .tbl-wrap{overflow-x:auto;}
 .stbl{width:100%; border-collapse:collapse; font-size:14px;}
@@ -111,31 +111,40 @@ button{font-family:inherit;}
 .ls-pair{display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; padding:7px 0; border-bottom:1px solid var(--line);}
 .ls-pair:last-child{border-bottom:none;}
 .ls-pair .pchip{width:10px; height:10px; border-radius:50%; margin:0; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
+@media (min-width:1000px){
+  .ls-pairs{display:grid; grid-template-columns:1fr 1fr; column-gap:16px;}
+  .ls-pairs-h{grid-column:1 / -1;}
+  .ls-pair{padding:5px 0;}
+}
 .ls-pair .ls-pair__names{display:flex; align-items:center; gap:6px; font-size:15px;}
 .ls-pair .ls-pair__vs{color:var(--dim); font-size:12px;}
 .ls-pair .ls-pair__si{margin-left:auto; font-weight:800; font-size:16px; font-variant-numeric:tabular-nums;}
 .ls-pair .ls-pair__det{flex-basis:100%; font-size:13px; color:var(--dim);}
 .ls-pair.pending{opacity:.5;}
 .ls-pair.pending .ls-pair__si{font-weight:600; font-size:13px; color:var(--dim);}
-.slots{display:flex; gap:6px; flex-wrap:wrap; min-height:72px; align-items:center;}
-.slot-empty{width:48px; height:68px; border-radius:8px; border:2px dashed #3a475c; display:flex; align-items:center;
+.slots{display:flex; gap:6px; flex-wrap:wrap; min-height:64px; align-items:center;}
+.slot-empty{width:46px; height:64px; border-radius:7px; border:2px dashed #3a475c; display:flex; align-items:center;
   justify-content:center; color:#4a5a72; font-size:13px;}
 /* карты */
-.card{width:48px; height:68px; border-radius:8px; border:none; background:#f6f7f9; color:#111; font-weight:700;
-  font-size:17px; display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.05;
-  cursor:pointer; padding:0; flex:0 0 auto; box-shadow:0 1px 2px rgba(0,0,0,.4);}
-.card .s{font-size:15px;}
+.card{position:relative; width:46px; height:64px; border-radius:7px; border:none; color:#18222e; font-weight:800;
+  font-size:16px; display:flex; align-items:center; justify-content:center; line-height:1; cursor:pointer; padding:0;
+  flex:0 0 auto; overflow:hidden;
+  background:linear-gradient(160deg,#ffffff 0%,#f3f6fb 55%,#e3eaf4 100%);
+  box-shadow:0 2px 5px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.9), inset 0 -9px 13px -9px rgba(20,40,80,.35);}
+.card::after{content:''; position:absolute; inset:0; border-radius:inherit; border:1px solid rgba(20,35,60,.22); pointer-events:none;}
+.card .ci{position:absolute; top:2px; left:3px; display:flex; flex-direction:column; align-items:center; line-height:1;}
+.card .cr{font-size:13px; font-weight:800; letter-spacing:-.5px;}
+.card .cs{font-size:10px; margin-top:-1px;}
+.card .cm{position:absolute; right:2px; bottom:0; font-size:1.8em; opacity:.22; line-height:1.05;}
 .card.red{color:#c62828;}
 .card.used{opacity:.25; }
-.card.mine{outline:2px solid #7fd487; background:#d8efdc;}
-.card .r10{font-size:.84em; letter-spacing:-.6px;}
-.card .cc{position:absolute; top:1px; right:2px; font-size:10px; font-weight:800; color:#cfe3ff; background:rgba(0,0,0,.45); border-radius:6px; padding:0 3px; line-height:14px;}
-.card{position:relative;}
-.card.inline{width:54px; height:78px; font-size:19px;}
-.card.inline .s{font-size:16px;}
+.card.mine{outline:2px solid #7fd487; background:linear-gradient(160deg,#f0fbf2 0%,#d5ecd8 100%);}
+.card .r10{font-size:.82em; letter-spacing:-.6px;}
+.card .cc{position:absolute; top:1px; right:2px; font-size:10px; font-weight:800; color:#cfe3ff; background:rgba(0,0,0,.5); border-radius:6px; padding:0 3px; line-height:14px; z-index:2;}
+.card.inline{width:42px; height:58px; font-size:14px;}
+.card.inline .cr{font-size:12px;} .card.inline .cs{font-size:9.5px;} .card.inline .cm{font-size:1.7em;}
 .deck{display:grid; grid-template-columns:repeat(13,1fr); gap:5px; margin-top:6px;}
-.deck .card{width:auto; height:auto; aspect-ratio:48/68; font-size:clamp(11px,1.7vw,17px);}
-.deck .card .s{font-size:clamp(10px,1.5vw,15px);}
+.deck .card{width:100%; height:auto; aspect-ratio:46/64; max-width:62px; justify-self:center; font-size:clamp(11px,1.7vw,16px);}
 /* статус */
 .status{margin:8px 0; padding:10px 12px; border-radius:12px; background:var(--panel); border:1px solid var(--line);
   font-size:14px; line-height:1.45;}
@@ -195,18 +204,18 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .seg button{flex:1; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel2);
   color:var(--dim); font-family:inherit; font-size:14px; cursor:pointer;}
 .seg button.on{background:var(--accent); color:#06111f; border-color:var(--accent); font-weight:700;}
-.ah-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:8px;}
+.ah-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:8px;}
 .ah-card{border:1px solid var(--line); border-left:5px solid var(--line); border-radius:12px; background:var(--panel2);
-  padding:8px 10px; cursor:pointer;}
+  padding:6px 9px; cursor:pointer;}
 .ah-card.c0{border-left-color:var(--c0);} .ah-card.c1{border-left-color:var(--c1);}
 .ah-card.c2{border-left-color:var(--c2);} .ah-card.c3{border-left-color:var(--c3);}
 .ah-card.c4{border-left-color:var(--c4);} .ah-card.c5{border-left-color:var(--c5);}
 .ah-card.c6{border-left-color:var(--c6);} .ah-card.c7{border-left-color:var(--c7);}
-.ah-head{display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:14px;}
+.ah-head{display:flex; align-items:center; gap:8px; margin-bottom:2px; font-size:13px;}
 .ah-head .pchip{width:12px; height:12px; border-radius:50%; flex:0 0 auto;}
-.ah-line{display:flex; align-items:center; gap:4px; flex-wrap:wrap; min-height:32px;}
-.ah-line .rlab{width:50px; flex:0 0 auto; font-size:10px; text-transform:uppercase; color:var(--dim); letter-spacing:.3px;}
-.ah-line .card.inline{padding:3px 6px; font-size:14px; min-width:0;}
+.ah-line{display:flex; align-items:center; gap:3px; flex-wrap:wrap; min-height:26px;}
+.ah-line .rlab{width:38px; flex:0 0 auto; font-size:9px; text-transform:uppercase; color:var(--dim); letter-spacing:.2px;}
+.ah-line .card.inline{min-width:0;}
 .recog-card.mine{border-color:var(--accent); box-shadow:0 0 0 2px rgba(79,156,249,.5);}
 .mine-tag{font-size:11px; color:var(--accent); margin-left:6px;}
 .recog-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:8px;}
@@ -245,8 +254,9 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   .tabs{flex-wrap:wrap; gap:4px;}
   .tab{flex:1 1 calc(33.333% - 4px); border-radius:10px;}
   .deck{gap:3px;}
-  .card{width:42px; height:60px; font-size:15px;}
-  .slot-empty{width:42px; height:60px;}
+  .card{width:40px; height:56px;}
+  .card .cr{font-size:12px;} .card .cs{font-size:9px;} .card .cm{font-size:1.7em;}
+  .slot-empty{width:40px; height:56px;}
 }
 </style>
 </head>
@@ -1114,7 +1124,9 @@ $('btn-login-guest').onclick = () => setWho({ type: 'guest' });
 function el(tag, cls, html){ const x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; }
 function cardHtml(c, inLine){
   const r = c[0] === 'T' ? '<span class="r10">10</span>' : c[0];
-  return r + '<span class="s">' + SUITS[c[1]] + '</span>';
+  const s = SUITS[c[1]];
+  return '<span class="ci"><span class="cr">' + r + '</span><span class="cs">' + s + '</span></span>' +
+         '<span class="cm">' + s + '</span>';
 }
 function isRed(c){ return !!RED_SUITS[c[1]]; }
 function sortCards(arr){ return arr.slice().sort((a, b) => (cRankNum(b) - cRankNum(a)) || (SUIT_ORDER[a[1]] - SUIT_ORDER[b[1]])); }
