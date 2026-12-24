@@ -74,9 +74,6 @@ button{font-family:inherit;}
 .photo-main{animation:photoPulse 2.4s ease-in-out infinite;}
 @keyframes photoPulse{0%,100%{box-shadow:0 6px 20px rgba(79,156,249,.35); transform:scale(1)}50%{box-shadow:0 8px 28px rgba(79,156,249,.65); transform:scale(1.015)}}
 @media (prefers-reduced-motion:reduce){.photo-main{animation:none;}}
-.fix-btn{flex:0 0 auto; padding:14px 14px; font-size:15px; font-weight:700; background:#3a2b16; color:#ffd54a; border:1px solid #6b5320;}
-.fix-btn.on{background:#ffd54a; color:#1a1200; border-color:#ffd54a;}
-.fix-mode{background:rgba(255,213,74,.12); border:1px solid rgba(255,213,74,.45); color:#ffe08a; padding:8px 10px; border-radius:10px; margin:0 0 8px; font-size:14px;}
 .fix-log-box{background:rgba(255,213,74,.06); border:1px solid rgba(255,213,74,.25); border-radius:10px; padding:8px 10px; margin:0 0 8px;}
 .fix-log-title{font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:#c8b06a; margin-bottom:4px;}
 .fix-line{font-size:14px; margin:2px 0;}
@@ -230,8 +227,14 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .modal-box::-webkit-scrollbar-thumb{background:#2c3748; border-radius:4px;}
 .modal-box::-webkit-scrollbar-track{background:transparent;}
 /* съёмка стола камерой браузера */
-.cam-wrap{background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center;}
-.cam-wrap video{width:100%; height:100%; object-fit:contain; display:block;}
+.cam-wrap{background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; position:relative;}
+.cam-wrap video{width:100%; height:100%; object-fit:cover; display:block;}
+.cam-frame{position:absolute; inset:7%; border:2px solid rgba(255,255,255,.55); border-radius:14px; pointer-events:none;
+  box-shadow:0 0 0 2000px rgba(0,0,0,.28); transition:border-color .18s;}
+.cam-frame.seen{border-color:#4ade80; box-shadow:0 0 0 2000px rgba(0,0,0,.12), 0 0 22px rgba(74,222,128,.65);}
+.cam-state{position:absolute; left:50%; bottom:10px; transform:translateX(-50%); background:rgba(10,14,20,.72);
+  border:1px solid rgba(255,255,255,.18); border-radius:999px; padding:5px 12px; font-size:12.5px; color:#e6edf7;
+  white-space:nowrap; pointer-events:none;}
 .cam-note{font-size:12.5px; color:var(--muted); margin:8px 0 10px; text-align:center;}
 /* правила игры */
 .rules-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start;}
@@ -286,7 +289,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <section id="view-deal">
     <div class="photo-cta">
       <button class="btn photo-main" id="btn-photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg>Сфотографировать стол</button>
-      <button class="btn fix-btn" id="btn-fix">Карты распознались неверно — повтори!</button>
     </div>
     <div id="fix-log"></div>
     <div class="players" id="players-row"></div>
@@ -1093,11 +1095,11 @@ function renderLogin(){
 function setWho(w){
   who = w;
   dealMode = 'all';
-  editMode = false;
   try{ localStorage.setItem(WHO_KEY, JSON.stringify(w)); }catch(e){}
   $('login-overlay').classList.add('hidden');
   applyRole();
   syncState();
+  if (autocamPending){ autocamPending = false; setTimeout(openCamera, 300); }
 }
 
 function applyRole(){
@@ -1106,8 +1108,6 @@ function applyRole(){
   const host = isHost();
   nb.textContent = who ? (guest ? 'Гость' : state.names[who.idx] + (host ? ' · ведущий' : '')) : 'Войти';
   $('footer-bar').classList.toggle('hidden', guest);
-  if (!guest) {} else { editMode = false; }
-  $('btn-fix').classList.toggle('hidden', guest);
   $('btn-new-series').classList.toggle('hidden', !host);
   $('btn-close-series').classList.toggle('hidden', !host);
   $('btn-import').classList.toggle('hidden', !host);
@@ -1182,7 +1182,6 @@ function firstEmptyLine(h){
 }
 
 let dealMode = 'all';
-let editMode = false;
 
 function cardText(c){
   return (c[0] === 'T' ? '10' : c[0]) + (SUITS[c[1]] || c[1]);
@@ -1203,7 +1202,6 @@ function renderFixLog(){
   if (!box) return;
   const fixes = (state.cur && state.cur.fixes) || [];
   let h = '';
-  if (editMode) h += '<div class="fix-mode">Режим исправления: тап по карте убирает её. Нажмите «Готово», когда закончите.</div>';
   if (fixes.length){
     h += '<div class="fix-log-box"><div class="fix-log-title">Исправления в этой раздаче (' + fixes.length + ')</div>' +
       fixes.slice().reverse().map(f => fixLineHtml(f, true)).join('') + '</div>';
@@ -1254,7 +1252,7 @@ function renderAllHands(){
           ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
         b.onclick = (e) => {
           e.stopPropagation();
-          if (!editMode || !canEdit(i)) return;
+          if (!canEdit(i)) return;
           const k = h[ln].indexOf(c);
           if (k >= 0) h[ln].splice(k, 1);
           if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
@@ -1291,11 +1289,6 @@ function renderDeal(){
   $('deal-all').classList.toggle('hidden', !allView);
   const mmb = $('btn-manual-mode');
   if (mmb) mmb.textContent = dealMode === 'input' ? 'Все расклады' : 'Ручной ввод карт';
-  const fb = $('btn-fix');
-  if (fb){
-    fb.textContent = editMode ? 'Готово' : 'Карты распознались неверно — повтори!';
-    fb.classList.toggle('on', editMode);
-  }
   renderFixLog();
   if (allView){
     renderAllHands();
@@ -2391,7 +2384,9 @@ async function runRecognition(photo){
    Системная камера (input[capture]) на Android сохраняет кадр в память устройства,
    поэтому она осталась только запасным вариантом. */
 var camStream = null;
+var autocamPending = false;
 function stopCamera(){
+  stopCamScan();
   if (camStream){
     camStream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
     camStream = null;
@@ -2412,6 +2407,103 @@ function grabFrame(v){
     cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось снять кадр')), 'image/jpeg', 0.86);
   });
 }
+
+/* Поиск карт в кадре (как сканер QR: смотрим поток и ждём, пока в кадре появятся карты).
+   Карты на столе — светлые плотные прямоугольники, поэтому ищем белые связные пятна
+   правдоподобной формы и требуем, чтобы картинка была резкой и не «плыла». */
+var camProbe = null;
+function camAnalyze(v){
+  const W = 192, H = 144, n = W * H;
+  if (!camProbe){ camProbe = document.createElement('canvas'); camProbe.width = W; camProbe.height = H; }
+  const ctx = camProbe.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(v, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const lum = new Float32Array(n);
+  const mask = new Uint8Array(n);
+  let white = 0;
+  for (let p = 0, i = 0; p < n; p++, i += 4){
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    lum[p] = y;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (y > 138 && mn > 118 && (mx - mn) < 90){ mask[p] = 1; white++; }
+  }
+  // резкость: средний перепад яркости между соседними пикселями
+  let edge = 0, cntE = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+    const p = y * W + x;
+    if (x < W - 1){ edge += Math.abs(lum[p] - lum[p + 1]); cntE++; }
+    if (y < H - 1){ edge += Math.abs(lum[p] - lum[p + W]); cntE++; }
+  }
+  edge = cntE ? edge / cntE : 0;
+  // белые пятна: связные области, плотные и не во весь кадр (карта или ряд карт)
+  const seen = new Uint8Array(n);
+  const stack = [];
+  let blobs = 0;
+  for (let p0 = 0; p0 < n; p0++){
+    if (!mask[p0] || seen[p0]) continue;
+    stack.length = 0; stack.push(p0); seen[p0] = 1;
+    let area = 0, minx = W, maxx = 0, miny = H, maxy = 0;
+    while (stack.length){
+      const p = stack.pop();
+      area++;
+      const x = p % W, y = (p - x) / W;
+      if (x < minx) minx = x;
+      if (x > maxx) maxx = x;
+      if (y < miny) miny = y;
+      if (y > maxy) maxy = y;
+      if (x > 0 && mask[p - 1] && !seen[p - 1]){ seen[p - 1] = 1; stack.push(p - 1); }
+      if (x < W - 1 && mask[p + 1] && !seen[p + 1]){ seen[p + 1] = 1; stack.push(p + 1); }
+      if (y > 0 && mask[p - W] && !seen[p - W]){ seen[p - W] = 1; stack.push(p - W); }
+      if (y < H - 1 && mask[p + W] && !seen[p + W]){ seen[p + W] = 1; stack.push(p + W); }
+    }
+    if (area < 40 || area > n * 0.35) continue;
+    const bw = maxx - minx + 1, bh = maxy - miny + 1;
+    const fill = area / (bw * bh);
+    const ar = Math.max(bw / bh, bh / bw);
+    if (fill > 0.5 && ar < 6) blobs++;
+  }
+  return { blobs: blobs, whiteFrac: white / n, edge: edge, lum: lum };
+}
+var camScanTimer = null, camScanPrev = null, camScanStreak = 0, camScanStart = 0, camShotBusy = false;
+function stopCamScan(){
+  if (camScanTimer){ clearInterval(camScanTimer); camScanTimer = null; }
+}
+function startCamScan(v, onShot){
+  stopCamScan();
+  camScanPrev = null; camScanStreak = 0; camScanStart = Date.now(); camShotBusy = false;
+  camScanTimer = setInterval(() => {
+    if (!document.getElementById('cam-video')){ stopCamScan(); return; }
+    if (camShotBusy || !v.videoWidth) return;
+    let a;
+    try{ a = camAnalyze(v); }catch(e){ return; }
+    let moving = 1e9;
+    if (camScanPrev){
+      let s = 0;
+      for (let i = 0; i < a.lum.length; i++) s += Math.abs(a.lum[i] - camScanPrev[i]);
+      moving = s / a.lum.length;
+    }
+    camScanPrev = a.lum;
+    const hasWhite = a.blobs >= 1 && a.whiteFrac >= 0.03 && a.whiteFrac <= 0.75;
+    const sharp = a.edge >= 1;
+    const steady = moving < 12;
+    const warm = Date.now() - camScanStart > 900;
+    camScanStreak = (hasWhite && sharp && steady && warm) ? camScanStreak + 1 : 0;
+    const st = document.getElementById('cam-state');
+    const fr = document.getElementById('cam-frame');
+    if (st){
+      st.textContent = camScanStreak >= 1 ? 'Вижу карты — снимаю…' :
+        (hasWhite ? 'Держите ровнее…' : 'Ищу карты в кадре…');
+    }
+    if (fr) fr.classList.toggle('seen', camScanStreak >= 1);
+    if (camScanStreak >= 3 && !camShotBusy){
+      camShotBusy = true;
+      stopCamScan();
+      onShot();
+    }
+  }, 350);
+}
+
 function openSystemCamera(){
   closeModal();
   $('file-photo').click();
@@ -2428,9 +2520,12 @@ function openFallbackPhoto(err){
   $('cam-sys').onclick = openSystemCamera;
 }
 async function openCamera(){
+  if (!camAvailable()){ openHttpPhotoHint(); return; }
   openModal('<h2>Съёмка стола</h2>' +
-    '<div class="cam-wrap"><video id="cam-video" autoplay playsinline muted></video></div>' +
-    '<p class="cam-note">Снимок сразу уйдёт в распознавание — в галерее телефона он не останется.</p>' +
+    '<div class="cam-wrap"><video id="cam-video" autoplay playsinline muted></video>' +
+      '<div class="cam-frame" id="cam-frame"></div>' +
+      '<div class="cam-state" id="cam-state">Включаю камеру…</div></div>' +
+    '<p class="cam-note">Наведите камеру на расклады — снимок произойдёт сам, как только карты окажутся в кадре.<br>Снимок сразу уйдёт в распознавание и не останется в галерее.</p>' +
     '<div class="footer-bar">' +
       '<button class="btn" id="cam-cancel">Отмена</button>' +
       '<button class="btn primary" id="cam-shot" disabled>Снять</button>' +
@@ -2468,20 +2563,27 @@ async function openCamera(){
   if (!$('cam-shot')) return;
   const shot = $('cam-shot');
   shot.disabled = false;
-  shot.onclick = async () => {
+  const takeShot = async () => {
+    if (camShotBusy && shot.disabled) return;
+    camShotBusy = true;
     shot.disabled = true;
+    stopCamScan();
     let photo;
     try{
       photo = await grabFrame(v);
     }catch(err){
+      camShotBusy = false;
       shot.disabled = false;
       toast('Не удалось снять кадр: ' + (err.message || err));
+      startCamScan(v, takeShot);
       return;
     }
     closeModal(); // останавливает поток
     lastRecognitionPhoto = photo;
     await runRecognition(photo);
   };
+  shot.onclick = takeShot;
+  startCamScan(v, takeShot);
 }
 async function photoSecureUrl(){
   if (location.protocol === 'https:') return null;
@@ -2494,14 +2596,10 @@ async function photoSecureUrl(){
 async function openHttpPhotoHint(){
   const su = await photoSecureUrl();
   if (!su){ $('file-photo').click(); return; }
-  openModal('<h2>Чтобы фото не копились в галерее</h2>' +
-    '<p class="muted">Приложение открыто по адресу <b>' + escapeHtml(location.host) + '</b> — браузер отдаёт съёмку системной камере, и каждый снимок остаётся в памяти телефона. По защищённому адресу съёмка идёт прямо в приложении и снимок нигде не сохраняется.</p>' +
-    '<p class="muted" style="word-break:break-all"><b>' + escapeHtml(su) + '</b></p>' +
-    '<div class="footer-bar"><button class="btn" onclick="closeModal()">Отмена</button>' +
-    '<button class="btn primary" id="photo-https">Открыть по https</button></div>' +
-    '<button class="btn small" id="photo-sys" style="margin-top:8px;width:100%">Всё равно снять системной камерой</button>');
-  $('photo-https').onclick = () => { location.href = su; };
-  $('photo-sys').onclick = openSystemCamera;
+  // По http браузер не даёт доступ к камере: уводим на защищённый адрес и там сразу открываем камеру.
+  toast('Открываю защищённый адрес — там камера заработает');
+  const sep = su.indexOf('?') >= 0 ? '&' : '?';
+  location.href = su + sep + 'cam=1';
 }
 $('btn-photo').onclick = () => {
   if (camAvailable()) openCamera();
@@ -2518,14 +2616,6 @@ $('file-photo').onchange = async (e) => {
     openModal('<h2>Не получилось открыть фото</h2><div class="err">' + escapeHtml(err.message || String(err)) + '</div><button class="btn" onclick="closeModal()">Закрыть</button>');
   }
 };
-$('btn-fix').onclick = () => {
-  if (isGuest()) return;
-  if (lastRecognitionPhoto){ runRecognition(lastRecognitionPhoto); return; }
-  editMode = !editMode;
-  if (editMode) dealMode = 'all';
-  renderDeal();
-};
-
 /* ───────────────────────── подключение устройства (QR) ───────────────────────── */
 async function connectUrl(){
   const host = location.hostname;
@@ -2577,12 +2667,6 @@ function switchView(v){
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
 $('btn-manual-mode').onclick = () => { dealMode = dealMode === 'all' ? 'input' : 'all'; renderDeal(); };
-$('btn-fix').onclick = () => {
-  if (isGuest()) return;
-  editMode = !editMode;
-  if (editMode) dealMode = 'all';
-  renderDeal();
-};
 
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
@@ -2599,6 +2683,12 @@ try{ who = JSON.parse(localStorage.getItem(WHO_KEY) || 'null'); }catch(e){ who =
 if (who && who.type === 'player' && !(who.idx >= 0 && who.idx < seats())) who = null;
 if (who && who.type !== 'player' && who.type !== 'guest') who = null;
 applyRole();
+if (/[?&]cam=1(&|$)/.test(location.search)){
+  // пришли по ссылке «снять стол» с http-адреса — сразу открываем камеру
+  autocamPending = true;
+  try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){}
+  if (who && camAvailable()){ autocamPending = false; setTimeout(openCamera, 400); }
+}
 if (!who){ renderLogin(); $('login-overlay').classList.remove('hidden'); }
 else syncState();
 setInterval(pollState, 1500);
