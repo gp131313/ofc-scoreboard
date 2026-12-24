@@ -1933,28 +1933,60 @@ function resultsText(){
   const deals = state.deals || [];
   const tt = dealTimings();
   const NR = seats();
+  const names = i => state.names[i] || ('Игрок ' + (i + 1));
+  const short = i => names(i).split(' ')[0];
+  const sign = v => (v > 0 ? '+' : '') + v;
+  const medals = ['🥇', '🥈', '🥉'];
   const totals = Array(NR).fill(0);
-  deals.forEach(d => (d.scores || []).forEach((v, i) => { if (i < NR) totals[i] += v; }));
-  const order = Array.from({length: NR}, (_, i) => i).sort((a, b) => totals[b] - totals[a]);
+  const best = Array(NR).fill(null), worst = Array(NR).fill(null), wins = Array(NR).fill(0);
+  deals.forEach(d => {
+    const sc = (d.scores || []).slice(0, NR);
+    let top = null;
+    sc.forEach((v, i) => {
+      totals[i] += v;
+      if (best[i] === null || v > best[i]) best[i] = v;
+      if (worst[i] === null || v < worst[i]) worst[i] = v;
+      if (top === null || v > top) top = v;
+    });
+    sc.forEach((v, i) => { if (v === top) wins[i]++; });
+  });
+  const order = Array.from({length: NR}, (_, i) => i).sort((a, b) => totals[b] - totals[a] || a - b);
   const lines = ['🃏 OFC — итоги серии'];
   if (!deals.length){
     lines.push('Раздач пока нет.');
     return lines.join('\n');
   }
-  lines.push(new Date(tt.start).toLocaleDateString('ru-RU') + ' · начало ' + fmtClock(tt.start) +
-    ' · длительность ' + fmtDur(tt.total) + ' · раундов ' + deals.length);
+  const leader = order[0];
+  lines.push(new Date(tt.start).toLocaleDateString('ru-RU') + ' · ' + fmtClock(tt.start) + '–' + fmtClock(tt.end) +
+    ' · ' + fmtDur(tt.total) + ' · ' + deals.length + ' раундов');
   lines.push('');
+  lines.push('🏆 Итог');
   order.forEach((i, k) => {
-    const v = totals[i];
-    lines.push((k + 1) + '. ' + state.names[i] + ': ' + (v > 0 ? '+' : '') + v +
-      ' (среднее ' + (v / deals.length).toFixed(1) + ')');
+    const mark = medals[k] || (k + 1 + '.');
+    lines.push(mark + ' ' + names(i) + '  ' + sign(totals[i]));
+  });
+  const maxAbs = Math.max(1, ...totals.map(v => Math.abs(v)));
+  lines.push('');
+  order.forEach(i => {
+    const n = Math.max(1, Math.round(Math.abs(totals[i]) / maxAbs * 10));
+    const bar = (totals[i] >= 0 ? '▰' : '▱').repeat(n);
+    lines.push(bar + ' ' + short(i) + ' ' + sign(totals[i]));
   });
   lines.push('');
-  lines.push('Раунды:');
+  lines.push('Победитель: ' + names(leader) + ' (' + sign(totals[leader]) + ', ' + wins[leader] + ' лучших раундов)');
+  lines.push('Среднее за раунд: ' + order.map(i => short(i) + ' ' + sign((totals[i] / deals.length).toFixed(1))).join(' · '));
+  lines.push('Лучший раунд: ' + order.map(i => short(i) + ' ' + sign(best[i])).join(' · '));
+  lines.push('Худший раунд: ' + order.map(i => short(i) + ' ' + sign(worst[i])).join(' · '));
+  const fastest = tt.rows.reduce((a, r) => !a || r.ms < a.ms ? r : a, null);
+  const slowest = tt.rows.reduce((a, r) => !a || r.ms > a.ms ? r : a, null);
+  if (fastest) lines.push('Темп: быстрый раунд ' + fmtDur(fastest.ms) + ', долгий ' + fmtDur(slowest.ms));
+  lines.push('');
+  lines.push('Раунды');
   tt.rows.forEach(r => {
-    const sc2 = (deals[r.i].scores || []).slice(0, NR);
-    lines.push(' ' + (r.i + 1) + ') ' + fmtClock(r.from) + '→' + fmtClock(r.to) + ' (' + fmtDur(r.ms) + '): ' +
-      sc2.map((v, i) => (state.names[i] || ('Игрок ' + (i + 1))).split(' ')[0] + ' ' + (v > 0 ? '+' : '') + v).join(', '));
+    const sc = (deals[r.i].scores || []).slice(0, NR);
+    const ranked = order.map(i => short(i) + ' ' + sign(sc[i])).join('  ');
+    lines.push((r.i + 1) + '. ' + fmtClock(r.to) + ' · ' + fmtDur(r.ms));
+    lines.push(ranked);
   });
   return lines.join('\n');
 }
