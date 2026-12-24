@@ -104,6 +104,17 @@ button{font-family:inherit;}
 .ls-row .pchip{width:12px; height:12px; border-radius:50%; margin:0; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
 .ls-row .ls-score{margin-left:auto; font-weight:800; font-size:18px; font-variant-numeric:tabular-nums;}
 .ls-row.lead .ls-score{color:var(--ok);}
+.ls-pairs{margin-top:14px; padding-top:10px; border-top:1px solid var(--line);}
+.ls-pairs-h{font-size:13px; font-weight:700; color:var(--dim); letter-spacing:.04em; text-transform:uppercase; margin:0 0 6px;}
+.ls-pair{display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; padding:7px 0; border-bottom:1px solid var(--line);}
+.ls-pair:last-child{border-bottom:none;}
+.ls-pair .pchip{width:10px; height:10px; border-radius:50%; margin:0; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
+.ls-pair .ls-pair__names{display:flex; align-items:center; gap:6px; font-size:15px;}
+.ls-pair .ls-pair__vs{color:var(--dim); font-size:12px;}
+.ls-pair .ls-pair__si{margin-left:auto; font-weight:800; font-size:16px; font-variant-numeric:tabular-nums;}
+.ls-pair .ls-pair__det{flex-basis:100%; font-size:13px; color:var(--dim);}
+.ls-pair.pending{opacity:.5;}
+.ls-pair.pending .ls-pair__si{font-weight:600; font-size:13px; color:var(--dim);}
 .slots{display:flex; gap:6px; flex-wrap:wrap; min-height:72px; align-items:center;}
 .slot-empty{width:48px; height:68px; border-radius:8px; border:2px dashed #3a475c; display:flex; align-items:center;
   justify-content:center; color:#4a5a72; font-size:13px;}
@@ -725,22 +736,25 @@ function liveScores(){
   const full = evs.map(e => e.complete);
   const N = hands.length;
   const scores = Array(N).fill(0), cnt = Array(N).fill(0);
+  const pairs = [];
   for (let i = 0; i < N; i++){
     for (let j = i + 1; j < N; j++){
       if (!full[i] || !full[j]) continue;
       const r = pairResult(evs[i], evs[j]);
       scores[i] += r.si; scores[j] -= r.si;
       cnt[i]++; cnt[j]++;
+      pairs.push({i, j, si: r.si, detail: r.detail});
     }
   }
-  return {evs, full, scores, cnt};
+  return {evs, full, scores, cnt, pairs};
 }
 
 function renderLiveScore(){
   const box = $(dealMode === 'all' ? 'live-score-all' : 'live-score-input');
   if (!box) return;
-  const {evs, full, scores, cnt} = liveScores();
+  const {evs, full, scores, cnt, pairs} = liveScores();
   const fullCount = full.filter(Boolean).length;
+  const cardsOf = i => { const h = state.cur.hands[i]; return h.top.length + h.mid.length + h.bot.length; };
   if (fullCount < 2){
     box.innerHTML = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><p class="muted" style="margin:0">' +
       'Введите 13 карт хотя бы двум игрокам — очки и сравнение появятся сразу.</p></div>';
@@ -749,10 +763,8 @@ function renderLiveScore(){
   const best = Math.max(...scores);
   let html = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><div class="ls-rows">';
   for (let i = 0; i < seats(); i++){
-    const h = state.cur.hands[i];
-    const n = h.top.length + h.mid.length + h.bot.length;
     let st;
-    if (!full[i]) st = '<span class="muted">' + n + '/13</span>';
+    if (!full[i]) st = '<span class="muted">' + cardsOf(i) + '/13</span>';
     else if (!evs[i].valid) st = '<span class="badge bad">ФОЛ</span>';
     else st = '<span class="badge ok">роялти ' + evs[i].royal + '</span>';
     const sc = cnt[i] ? ((scores[i] > 0 ? '+' : '') + scores[i]) : '—';
@@ -760,6 +772,33 @@ function renderLiveScore(){
       '<span class="pchip" style="' + chipStyle(i) + '"></span>' +
       '<b>' + escapeHtml(state.names[i]) + '</b> ' + st +
       '<span class="ls-score">' + sc + '</span></div>';
+  }
+  html += '</div>';
+  // кто с кем бьётся — все пары; готовые считаются сразу, по мере заполнения раскладов
+  const done = new Map(pairs.map(p => [p.i + '-' + p.j, p]));
+  html += '<div class="ls-pairs"><div class="ls-pairs-h">Кто с кем</div>';
+  for (let i = 0; i < seats(); i++){
+    for (let j = i + 1; j < seats(); j++){
+      const p = done.get(i + '-' + j);
+      if (p){
+        const cls = p.si > 0 ? 'pos' : p.si < 0 ? 'neg' : '';
+        html += '<div class="ls-pair">' +
+          '<span class="ls-pair__names"><span class="pchip" style="' + chipStyle(i) + '"></span>' +
+          escapeHtml(state.names[i]) + '<span class="ls-pair__vs">vs</span>' +
+          '<span class="pchip" style="' + chipStyle(j) + '"></span>' + escapeHtml(state.names[j]) + '</span>' +
+          '<span class="ls-pair__si ' + cls + '">' + (p.si > 0 ? '+' : '') + p.si + '</span>' +
+          '<span class="ls-pair__det">' + p.detail.map(escapeHtml).join(', ') + '</span></div>';
+      } else {
+        const wait = [];
+        if (!full[i]) wait.push(escapeHtml(state.names[i]) + ' ' + cardsOf(i) + '/13');
+        if (!full[j]) wait.push(escapeHtml(state.names[j]) + ' ' + cardsOf(j) + '/13');
+        html += '<div class="ls-pair pending">' +
+          '<span class="ls-pair__names"><span class="pchip" style="' + chipStyle(i) + '"></span>' +
+          escapeHtml(state.names[i]) + '<span class="ls-pair__vs">vs</span>' +
+          '<span class="pchip" style="' + chipStyle(j) + '"></span>' + escapeHtml(state.names[j]) + '</span>' +
+          '<span class="ls-pair__si">ждём: ' + wait.join(', ') + '</span></div>';
+      }
+    }
   }
   html += '</div><p class="muted" style="margin:8px 0 0">' + (fullCount === seats()
     ? 'Все расклады готовы — очки окончательные.'
