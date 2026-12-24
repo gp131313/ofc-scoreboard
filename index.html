@@ -862,6 +862,12 @@ let pendingPush = false;
 function isGuest(){ return !who || who.type === 'guest'; }
 function isHost(){ return !!who && who.type === 'player' && state.host === who.idx; }
 function canEdit(i){ return !!who && who.type === 'player' && (who.idx === i || isHost()); }
+// Вести серию (сохранять/удалять раздачи, закрывать серию, менять состав и имена) может только ведущий.
+function hostBlockedText(){
+  return state.host === null
+    ? 'Сохранять раздачу может только ведущий, а он ещё не назначен — выберите его на вкладке «Игроки».'
+    : 'Сохраняет раздачу только ведущий — ' + state.names[state.host] + '.';
+}
 
 function save(){
   saveLocal();
@@ -1013,9 +1019,10 @@ function applyRole(){
   $('footer-bar').classList.toggle('hidden', guest);
   if (!guest) {} else { editMode = false; }
   $('btn-fix').classList.toggle('hidden', guest);
-  $('btn-new-series').classList.toggle('hidden', guest);
-  $('btn-close-series').classList.toggle('hidden', guest);
-  $('btn-import').classList.toggle('hidden', guest);
+  $('btn-new-series').classList.toggle('hidden', !host);
+  $('btn-close-series').classList.toggle('hidden', !host);
+  $('btn-import').classList.toggle('hidden', !host);
+  $('btn-manual').classList.toggle('hidden', !host);   // ручной ввод очков — только ведущему
   $('btn-clear-deal').classList.toggle('hidden', !host); // чистка всех рук — только ведущему
   if (guest) dealMode = 'all';
   else if (who && who.type === 'player' && !host) state.cur.active = who.idx;
@@ -1347,16 +1354,20 @@ $('btn-calc').onclick = () => {
     pairRows += '<div class="deal-meta">' + escapeHtml(state.names[p.i]) + ' vs ' + escapeHtml(state.names[p.j]) +
       ': <b>' + (p.si > 0 ? '+' : '') + p.si + '</b> (' + p.detail.join(', ') + ')</div>';
   });
+  const isH = isHost();
   openModal(
     '<h2>Результат раздачи</h2>' +
     '<table><thead><tr><th>Игрок</th><th>Линии</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:12px">' + pairRows + '</div>' +
+    (isH ? '' : '<p class="muted" id="save-deal-note" style="margin:12px 0 0;text-align:center;">' + escapeHtml(hostBlockedText()) + '</p>') +
     '<div class="footer-bar">' +
       '<button class="btn" onclick="closeModal()">Закрыть</button>' +
-      '<button class="btn primary" id="btn-save-deal">Сохранить раздачу</button>' +
+      (isH ? '<button class="btn primary" id="btn-save-deal">Сохранить раздачу</button>' : '') +
     '</div>'
   );
-  $('btn-save-deal').onclick = () => {
+  const sb = $('btn-save-deal');
+  if (sb) sb.onclick = () => {
+    if (!isHost()){ toast('Сохраняет раздачу только ведущий.'); return; }   // роль могли сменить, пока окно открыто
     const now = Date.now();
     if (!state.startedAt) state.startedAt = now;
     state.deals.push({id: now, ts: now, hands: JSON.parse(JSON.stringify(hands)), scores: r.scores.slice(), manual: false, fixes: (state.cur.fixes || []).slice()});
@@ -1367,6 +1378,7 @@ $('btn-calc').onclick = () => {
 
 /* ручной ввод очков */
 $('btn-manual').onclick = () => {
+  if (!isHost()){ toast(hostBlockedText()); return; }
   let inputs = '';
   for (let i = 0; i < seats(); i++){
     inputs += '<label>' + escapeHtml(state.names[i]) + '<input type="number" step="1" id="manual-' + i + '" value="0"></label>';
@@ -1380,13 +1392,16 @@ $('btn-manual').onclick = () => {
     '<button class="btn primary" id="btn-manual-save">Сохранить раздачу</button></div>'
   );
   $('btn-manual-save').onclick = () => {
+    if (!isHost()){ toast('Сохраняет раздачу только ведущий.'); closeModal(); return; }
     const vals = Array.from({length: seats()}, (_, i) => parseInt($('manual-' + i).value, 10) || 0);
     const sum = vals.reduce((a, b) => a + b, 0);
     if (sum !== 0){
       $('manual-err').textContent = 'Сумма очков = ' + sum + ', должна быть 0.';
       return;
     }
-    state.deals.push({id: Date.now(), ts: Date.now(), hands: null, scores: vals, manual: true});
+    const now = Date.now();
+    if (!state.startedAt) state.startedAt = now;
+    state.deals.push({id: now, ts: now, hands: null, scores: vals, manual: true});
     save(); closeModal(); renderAll();
   };
 };
@@ -1514,6 +1529,7 @@ function buildSeriesRecord(deals, names, startedAt, id){
 
 function closeSeries(){
   if (isGuest()) return;
+  if (!isHost()){ toast('Закрыть серию может только ведущий.'); return; }
   const deals = state.deals || [];
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
   if (!confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
@@ -1720,9 +1736,9 @@ function renderSeries(){
       (d.fixes && d.fixes.length ? ' · исправлений: ' + d.fixes.length : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div></div>';
     const del = el('button', 'btn warn', '✕');
     del.style.cssText = 'padding:0; min-width:44px; height:44px;';
-    if (isGuest()) del.disabled = true;
+    if (!isHost()) del.disabled = true;
     del.onclick = () => {
-      if (isGuest()) return;
+      if (!isHost()) return;
       if (confirm('Удалить раздачу ' + (idx + 1) + '?')){
         state.deals.splice(idx, 1);
         if (!state.deals.length) state.startedAt = null;
@@ -1792,6 +1808,7 @@ async function loadNamesFromServer(){
 
 /* ───────────────────────── игроки / настройки ───────────────────────── */
 function setSeats(n){
+  if (!isHost()){ toast('Менять число игроков может только ведущий.'); return; }
   n = Math.max(MIN_SEATS, Math.min(MAX_SEATS, parseInt(n, 10) || 4));
   const old = seats();
   if (n === old) return;
@@ -1823,8 +1840,8 @@ function renderSeatsBlock(){
   box.innerHTML = '';
   for (let n = MIN_SEATS; n <= MAX_SEATS; n++){
     const b = el('button', 'btn small' + (n === seats() ? ' primary' : ''), String(n));
-    b.disabled = isGuest();
-    if (!isGuest()) b.onclick = () => setSeats(n);
+    b.disabled = !isHost();
+    if (isHost()) b.onclick = () => setSeats(n);
     box.appendChild(b);
   }
   const note = $('seats-note');
@@ -2044,8 +2061,12 @@ $('btn-export').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-$('btn-import').onclick = () => $('file-import').click();
+$('btn-import').onclick = () => {
+  if (!isHost()){ toast('Импорт делает только ведущий.'); return; }
+  $('file-import').click();
+};
 $('file-import').onchange = (e) => {
+  if (!isHost()){ e.target.value = ''; toast('Импорт делает только ведущий.'); return; }
   const f = e.target.files[0];
   if (!f) return;
   const rd = new FileReader();
@@ -2071,6 +2092,7 @@ $('file-import').onchange = (e) => {
   e.target.value = '';
 };
 $('btn-new-series').onclick = () => {
+  if (!isHost()){ toast('Новую серию заводит только ведущий.'); return; }
   if (confirm('Очистить всю серию (' + state.deals.length + ' раздач)? Это необратимо.')){
     state.deals = []; state.startedAt = null; save(); renderAll();
   }
