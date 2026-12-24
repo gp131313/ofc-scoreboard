@@ -1132,6 +1132,13 @@ function cardHtml(c, inLine){
 }
 function isRed(c){ return !!RED_SUITS[c[1]]; }
 function sortCards(arr){ return arr.slice().sort((a, b) => (cRankNum(b) - cRankNum(a)) || (SUIT_ORDER[a[1]] - SUIT_ORDER[b[1]])); }
+// порядок карт по возрастанию ранга (2 → A), при равенстве — по масти; общий для окна распознавания и раскладов
+function ascCards(arr){ return (arr || []).slice().sort((a, b) => {
+  if (!a || a === '??' || !b || b === '??') return 0;
+  return (cRankNum(a) - cRankNum(b)) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+}); }
+// порядок показа карт в линиях расклада: по личной настройке переключателя «2 → A» (ofc.rcorder), иначе A → 2
+function orderCards(arr){ return rcOrder === 'asc' ? ascCards(arr) : sortCards(arr); }
 
 /* ───────────────────────── рендер: раздача ───────────────────────── */
 function activeHand(){ return state.cur.hands[state.cur.active]; }
@@ -1238,7 +1245,7 @@ function renderAllHands(){
       const lab = el('span', 'rlab', { top: 'верх', mid: 'средняя', bot: 'низ' }[ln]);
       row.appendChild(lab);
       const le = lineCombos(ln, h[ln]);
-      sortCards(h[ln]).forEach(c => {
+      orderCards(h[ln]).forEach(c => {
         const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : '') +
           ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
         b.onclick = (e) => {
@@ -1306,7 +1313,7 @@ function renderDeal(){
     box.innerHTML = '';
     const maxLen = ln === 'top' ? 3 : 5;
     const le = lineCombos(ln, h[ln]);
-    const cardsSorted = sortCards(h[ln]);
+    const cardsSorted = orderCards(h[ln]);
     cardsSorted.forEach(c => {
       const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : '') +
         ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
@@ -2245,11 +2252,7 @@ function shrinkPhoto(file, maxSide, q){
 }
 
 function rcCards(cards){
-  let list = (cards || []).slice();
-  if (rcOrder === 'asc') list.sort((a, b) => {
-    if (!a || a === '??' || !b || b === '??') return 0;
-    return (cRankNum(a) - cRankNum(b)) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
-  });
+  const list = (rcOrder === 'asc') ? ascCards(cards) : (cards || []).slice();
   return list.map(c => {
     if (!c || c === '??') return '<span style="color:#ff9d9d">??</span>';
     const r = c[0] === 'T' ? '10' : c[0];
@@ -2346,7 +2349,9 @@ function showRecognized(d){
     let applied = 0;
     players.forEach((p, i) => {
       if (meIdx !== null && picks[i] !== meIdx) return; // чужой расклад не трогаем
-      state.cur.hands[picks[i]] = { top: p.top.slice(), mid: p.mid.slice(), bot: p.bot.slice() };
+      // сохраняем в порядке выбранной сортировки: при «2 → A» карты в раскладе идут так же, как в окне распознавания
+      const keep = arr => (rcOrder === 'asc') ? ascCards(arr) : (arr || []).slice();
+      state.cur.hands[picks[i]] = { top: keep(p.top), mid: keep(p.mid), bot: keep(p.bot) };
       applied++;
     });
     if (!applied){ alert('Выберите расклад, который принадлежит вам.'); return; }
