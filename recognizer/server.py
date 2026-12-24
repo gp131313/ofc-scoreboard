@@ -520,8 +520,11 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self._send(400, {'ok': False, 'error': 'нет text'})
                 return
-            # если дашборд открыт по localhost — QR всё равно должен вести на адрес в сети
-            if '://127.0.0.1' in text or '://localhost' in text:
+            # если настроен публичный https-адрес — все QR ведут на него (ярлыки и гости)
+            pub = _public_url()
+            if pub:
+                text = pub
+            elif '://127.0.0.1' in text or '://localhost' in text:
                 ip = _lan_ip()
                 if ip:
                     text = re.sub(r'://(127\.0\.0\.1|localhost)(?=[:/]|$)', '://' + ip, text)

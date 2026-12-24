@@ -2776,6 +2776,12 @@ $('file-photo').onchange = async (e) => {
 };
 /* ───────────────────────── подключение устройства (QR) ───────────────────────── */
 async function connectUrl(){
+  // главный адрес для ярлыков и QR — публичный https (secure context: работает камера и установка PWA)
+  try{
+    const r = await fetch('/api/info', {cache: 'no-store'});
+    const d = await r.json();
+    if (d && d.public_url) return d.public_url;
+  }catch(e){}
   const host = location.hostname;
   if (host !== 'localhost' && host !== '127.0.0.1') return location.origin + '/';
   try{
@@ -2790,7 +2796,9 @@ async function renderConnect(){
   const url = await connectUrl();
   $('qr-link').value = url;
   $('qr-img').src = '/api/qr?text=' + encodeURIComponent(url) + '&t=' + Date.now();
-  $('qr-note').textContent = 'Устройство должно быть в той же Wi-Fi-сети, что и дашборд (' + url.replace(/^https?:\/\//, '').replace(/\/$/, '') + ').';
+  $('qr-note').textContent = (url.indexOf('https://') === 0
+    ? 'Адрес для ярлыка на планшете, телефоне и для гостей: ' + url + ' — работает и по домашнему Wi-Fi, и снаружи. Открыть в Chrome → меню ⋮ → «Установить приложение» (или «Добавить на главный экран»).'
+    : 'Устройство должно быть в той же Wi-Fi-сети, что и дашборд (' + url.replace(/^https?:\/\//, '').replace(/\/$/, '') + ').');
 }
 $('btn-qr-copy').onclick = async () => {
   const inp = $('qr-link');
