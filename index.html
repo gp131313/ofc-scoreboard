@@ -42,14 +42,7 @@ button{font-family:inherit;}
 .btn.warn{background:#3a2323; border-color:#6b3030; color:#ffb3b3;}
 .btn:disabled{opacity:.38; cursor:default;}
 /* игроки */
-.players{display:grid; grid-template-columns:repeat(auto-fit, minmax(78px,1fr)); gap:8px; margin-bottom:10px;}
-.pcard{border:1px solid var(--line); background:var(--panel); border-radius:12px; padding:8px 6px; cursor:pointer;
-  text-align:center; position:relative;}
-.pcard.on{border-color:var(--accent); box-shadow:0 0 0 2px rgba(79,156,249,.35);}
 .pchip{width:22px; height:22px; border-radius:50%; margin:0 auto 4px; border:2px solid rgba(0,0,0,.35);}
-.pname{font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-.pcount{font-size:12px; color:var(--dim); margin-top:2px;}
-.pcount.done{color:var(--ok); font-weight:700;}
 /* линии */
 .lines{display:flex; flex-direction:column; gap:8px; margin-bottom:10px;}
 .line-block{border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:8px;}
@@ -208,6 +201,15 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .ah-card.c2{border-left-color:var(--c2);} .ah-card.c3{border-left-color:var(--c3);}
 .ah-card.c4{border-left-color:var(--c4);} .ah-card.c5{border-left-color:var(--c5);}
 .ah-card.c6{border-left-color:var(--c6);} .ah-card.c7{border-left-color:var(--c7);}
+@keyframes pubGlow{
+  0%{box-shadow:0 0 0 0 rgba(74,222,128,.7); transform:scale(1);}
+  22%{transform:scale(1.025);}
+  100%{box-shadow:0 0 0 18px rgba(74,222,128,0); transform:scale(1);}
+}
+.ah-card.pub{animation:pubGlow 1.6s ease-out; border-color:#4ade80;}
+.ah-card.pub .badge{animation:pubBadge .5s ease-out;}
+@keyframes pubBadge{0%{transform:scale(.7); opacity:.4;} 60%{transform:scale(1.18);} 100%{transform:scale(1); opacity:1;}}
+@media (prefers-reduced-motion:reduce){ .ah-card.pub{animation:none;} }
 .ah-head{display:flex; align-items:center; gap:8px; margin-bottom:2px; font-size:13px;}
 .ah-head .pchip{width:12px; height:12px; border-radius:50%; flex:0 0 auto;}
 .ah-line{display:flex; align-items:center; gap:3px; flex-wrap:wrap; min-height:26px; margin-bottom:3px;}
@@ -291,7 +293,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <button class="btn photo-main" id="btn-photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg>Сфотографировать стол</button>
     </div>
     <div id="fix-log"></div>
-    <div class="players" id="players-row"></div>
 
     <div id="deal-input">
     <div class="lines" id="lines">
@@ -1159,21 +1160,6 @@ function chipStyle(i){
   return 'background:' + COLORS[i] + ';';
 }
 
-function renderPlayersRow(){
-  const row = $('players-row');
-  row.innerHTML = '';
-  for (let i = 0; i < seats(); i++){
-    const h = state.cur.hands[i];
-    const n = h.top.length + h.mid.length + h.bot.length;
-    const d = el('div', 'pcard' + (state.cur.active === i ? ' on' : ''));
-    d.innerHTML = '<div class="pchip" style="' + chipStyle(i) + '"></div>' +
-      '<div class="pname">' + escapeHtml(state.names[i]) + '</div>' +
-      '<div class="pcount' + (n === 13 ? ' done' : '') + '">' + (n === 13 ? '✓ 13' : n + '/13') + '</div>';
-    if (canEdit(i)) d.onclick = () => { state.cur.active = i; state.cur.line = firstEmptyLine(h); save(); renderDeal(); };
-    row.appendChild(d);
-  }
-}
-
 function firstEmptyLine(h){
   if (h.top.length < 3) return 'top';
   if (h.mid.length < 5) return 'mid';
@@ -1220,6 +1206,63 @@ function toast(msg){
   t.classList.add('show');
   clearTimeout(t._h);
   t._h = setTimeout(() => t.classList.remove('show'), 5000);
+}
+
+/* ── звук и анимация публикации расклада ── */
+var audioCtx = null;
+function ensureAudio(){
+  if (!audioCtx){
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try{ audioCtx = new AC(); }catch(e){ return null; }
+  }
+  if (audioCtx.state === 'suspended'){ try{ audioCtx.resume(); }catch(e){} }
+  return audioCtx;
+}
+document.addEventListener('pointerdown', () => { ensureAudio(); }, { capture: true });
+
+function playPublishSound(){
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime + 0.01;
+  // три ноты вверх: «дзинь-дзинь-дзинь»
+  [[1046.5, 0], [1318.5, 0.085], [1568.0, 0.17]].forEach(([f, dt]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    const t = t0 + dt;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.2, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.32);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t + 0.36);
+  });
+}
+
+var pubPrev = null;
+function handFull(h){ return !!h && h.top.length === 3 && h.mid.length === 5 && h.bot.length === 5; }
+function publishFx(i){
+  const card = document.querySelectorAll('#all-hands .ah-card')[i];
+  if (card){
+    card.classList.remove('pub');
+    void card.offsetWidth;
+    card.classList.add('pub');
+    setTimeout(() => card.classList.remove('pub'), 1700);
+  }
+}
+/* кто-то только что выложил все 13 карт — показываем это и озвучиваем */
+function notePublished(){
+  const now = [];
+  for (let i = 0; i < seats(); i++) now.push(handFull(state.cur.hands[i]));
+  if (pubPrev === null || pubPrev.length !== now.length){ pubPrev = now; return; }
+  const fresh = [];
+  for (let i = 0; i < now.length; i++) if (now[i] && !pubPrev[i]) fresh.push(i);
+  pubPrev = now;
+  if (!fresh.length) return;
+  playPublishSound();
+  fresh.forEach(publishFx);
+  const who2 = fresh.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))).join(', ');
+  toast('🎉 ' + who2 + (fresh.length > 1 ? ' выложили расклады' : ' выложил расклад'));
 }
 
 function updateCalcBtn(){
@@ -1283,7 +1326,6 @@ function renderAllHands(){
 }
 
 function renderDeal(){
-  renderPlayersRow();
   const allView = dealMode === 'all';
   $('deal-input').classList.toggle('hidden', allView);
   $('deal-all').classList.toggle('hidden', !allView);
@@ -1294,6 +1336,7 @@ function renderDeal(){
     renderAllHands();
     updateCalcBtn();
     renderLiveScore();
+    notePublished();
     return;
   }
   const h = activeHand();
@@ -1357,6 +1400,7 @@ function renderDeal(){
   renderDeck();
   updateCalcBtn();
   renderLiveScore();
+  notePublished();
 }
 
 function renderDeck(){
@@ -1988,7 +2032,7 @@ function renderPlayers(){
     const inp = el('input', 'inp text');
     inp.value = state.names[i];
     if (isGuest()) inp.readOnly = true;
-    inp.oninput = () => { state.names[i] = inp.value; save(); renderPlayersRow(); renderSeries(); syncNamesToServer(); };
+    inp.oninput = () => { state.names[i] = inp.value; save(); renderAllHands(); renderSeries(); syncNamesToServer(); };
     wrap.appendChild(chip);
     wrap.appendChild(inp);
     const seat = el('span', 'muted', SEATS[i] ? SEATS[i].split('· ')[1] : ('место ' + (i + 1)));
