@@ -1554,6 +1554,7 @@ function renderTimeBlock(){
 /* ───────────────────────── архив закрытых серий и статистика ───────────────────────── */
 const LINE_LABEL = {top: 'верх', mid: 'средняя', bot: 'нижняя'};
 const MEDALS = ['🥇', '🥈', '🥉', '4', '5', '6', '7', '8'];
+const medalFor = place => (place >= 1 && place <= 3) ? MEDALS[place - 1] : (place || '—');
 
 function buildSeriesRecord(deals, names, startedAt, id){
   const rec = {
@@ -1674,7 +1675,7 @@ function renderStats(){
       '<td>' + dateStr + '</td>' +
       '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
       '<td>' + x.rounds + '</td>' +
-      '<td>' + (x.winner == null ? 'ничья' : escapeHtml(nmFor(x, x.winner)) + ' <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
+      '<td>' + (x.winner == null ? 'ничья' : '🥇 ' + escapeHtml(nmFor(x, x.winner)) + ' <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
       '<td class="num">' + (x.deals || []).reduce((a, dd) => a + (dd.fixes || 0), 0) + '</td>' +
       x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
       '</tr>';
@@ -1713,16 +1714,34 @@ function renderStats(){
   });
   h += '</tbody></table></div></div>';
 
-  // ── Рейтинг
+  // ── Рейтинг за раунд
   const rated = agg.slice().sort((a, b) => (b.avg - a.avg) || (b.total - a.total));
-  h += '<div class="panel"><h2>Рейтинг</h2><p class="muted" style="margin-top:0">Сортировка по среднему за раунд (очки ÷ раунды).</p>' +
+  const rankBy = (arr, cmp) => arr.map(a => 1 + arr.filter(b => cmp(b, a)).length);
+  const ratePlace = rankBy(rated, (b, a) => (b.avg > a.avg) || (b.avg === a.avg && b.total > a.total));
+  h += '<div class="panel"><h2>Рейтинг за раунд</h2><p class="muted" style="margin-top:0">Сортировка по среднему за раунд (очки ÷ раунды).</p>' +
     '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Среднее за раунд</th>' +
-    '<th>Очки всего</th><th>Победы в сериях</th></tr></thead><tbody>';
+    '<th>Раундов</th><th>Очки всего</th></tr></thead><tbody>';
   rated.forEach((a, k) => {
-    h += '<tr><td>' + (MEDALS[k] || (k + 1)) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
+    h += '<tr><td>' + medalFor(ratePlace[k]) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num"><b>' + a.avg.toFixed(2) + '</b></td>' +
+      '<td class="num">' + a.rounds + '</td>' +
+      '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+
+  // ── Рейтинг за серию
+  const fmtWins = w => Number.isInteger(w) ? String(w) : w.toFixed(1);
+  const ratedS = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
+  const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
+  h += '<div class="panel"><h2>Рейтинг за серию</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
+    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Победы в сериях</th>' +
+    '<th>Серий</th><th>Очки всего</th><th>Среднее за серию</th></tr></thead><tbody>';
+  ratedS.forEach((a, k) => {
+    h += '<tr><td>' + medalFor(serPlace[k]) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
+      '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
+      '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td>' +
-      '<td class="num">' + a.wins + '</td></tr>';
+      '<td class="num">' + (a.series ? (a.total / a.series).toFixed(1) : '—') + '</td></tr>';
   });
   h += '</tbody></table></div></div>';
 
@@ -1772,10 +1791,12 @@ function renderSeries(){
       if (worst[i] === null || s < worst[i]) worst[i] = s;
     }
   });
-  let t = '<thead><tr><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th><th class="num">Среднее</th><th class="num">Лучшая</th><th class="num">Худшая</th></tr></thead><tbody>';
+  const places = deals.length ? totals.map(v => 1 + totals.filter(x => x > v).length) : Array(seats()).fill(null);
+  let t = '<thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th><th class="num">Среднее</th><th class="num">Лучшая</th><th class="num">Худшая</th></tr></thead><tbody>';
   for (let i = 0; i < seats(); i++){
     const n = deals.length || 1;
-    t += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
+    t += '<tr><td>' + medalFor(places[i]) + '</td>' +
+      '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
       '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' + (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td>' +
       '<td class="num">' + deals.length + '</td>' +
       '<td class="num">' + (deals.length ? (totals[i] / n).toFixed(1) : '—') + '</td>' +
@@ -1804,7 +1825,9 @@ function renderSeries(){
     const row = el('div', 'deal-row');
     const rt0 = tt.rows[idx];
     const dateStr = (rt0 ? fmtClock(rt0.from) + ' → ' + fmtClock(d.ts) : fmtClock(d.ts));
-    let scoresHtml = d.scores.map((s, i) => '<span style="color:' + COLORS[i] + '">●</span> ' +
+    const scArr = (d.scores || []).slice(0, seats());
+    const topSc = scArr.length ? Math.max(...scArr) : null;
+    let scoresHtml = scArr.map((s, i) => (topSc !== null && s === topSc ? '🥇 ' : '') + '<span style="color:' + COLORS[i] + '">●</span> ' +
       escapeHtml(state.names[i]) + ' <b class="' + (s > 0 ? 'pos' : s < 0 ? 'neg' : '') + '">' + (s > 0 ? '+' : '') + s + '</b>').join('&nbsp;&nbsp;');
     row.innerHTML = '<div class="grow"><div><b>Раздача ' + (idx + 1) + '</b> <span class="deal-meta">' + dateStr +
       ' · длилась ' + fmtDur(rt0 ? rt0.ms : 0) + (d.manual ? ' · ручной ввод' : '') +
@@ -2080,7 +2103,9 @@ function resultsText(){
   lines.push('Раунды');
   tt.rows.forEach(r => {
     const sc = (deals[r.i].scores || []).slice(0, NR);
-    const ranked = order.map(i => short(i) + ' ' + sign(sc[i])).join('  ');
+    while (sc.length < NR) sc.push(0);
+    const topR = sc.length ? Math.max(...sc) : null;
+    const ranked = order.map(i => (topR !== null && sc[i] === topR ? '🥇 ' : '') + short(i) + ' ' + sign(sc[i])).join('  ');
     lines.push((r.i + 1) + '. ' + fmtClock(r.to) + ' · ' + fmtDur(r.ms));
     lines.push(ranked);
   });
