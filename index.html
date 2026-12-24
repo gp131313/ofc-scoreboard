@@ -1807,7 +1807,13 @@ function renderSeries(){
   });
   const places = deals.length ? totals.map(v => 1 + totals.filter(x => x > v).length) : Array(seats()).fill(null);
   let t = '<thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th><th class="num">Среднее</th><th class="num">Лучшая</th><th class="num">Худшая</th></tr></thead><tbody>';
-  for (let i = 0; i < seats(); i++){
+  // строки итогов — по медалькам (место, затем очки), а не в порядке посадки
+  const order = Array.from({length: seats()}, (_, i) => i).sort((a, b) => {
+    const pa = places[a] === null ? seats() + 1 : places[a];
+    const pb = places[b] === null ? seats() + 1 : places[b];
+    return (pa - pb) || (totals[b] - totals[a]) || (a - b);
+  });
+  for (const i of order){
     const n = deals.length || 1;
     t += '<tr><td>' + medalFor(places[i]) + '</td>' +
       '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
