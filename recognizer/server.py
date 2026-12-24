@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OFC Scoreboard recognizer: фото стола -> JSON с раскладами 4 игроков.
+"""OFC Scoreboard recognizer: фото стола -> JSON с раскладами игроков.
 
 HTTP-сервис (127.0.0.1:8101), вызывается из приложения через nginx /api/recognize.
 Пайплайн: gemini-3.1-pro-preview находит 4 области раскладов (bbox в процентах),
@@ -31,13 +31,14 @@ MAX_BODY = 16 * 1024 * 1024
 NAMES_PATH = os.path.expanduser('~/.hermes/state/ofc-names.json')
 STATE_PATH = os.path.expanduser('~/.hermes/state/ofc-state.json')
 STATE_LOCK = threading.Lock()
+NAMES_LOCK = threading.Lock()
 
-P_BBOX = """Фото стола для китайского покера (OFC). Четверо игроков разложили по 13 карт в три линии (верх 3, средняя 5, нижняя 5).
-Найди на фото каждого игрока и верни координаты прямоугольника, охватывающего все его карты (все три линии).
+P_BBOX = """Фото стола для китайского покера (OFC). На фото 2–8 игроков, у каждого 13 карт в три линии (верх 3, средняя 5, нижняя 5).
+Найди всех игроков с раскладом и верни координаты прямоугольника, охватывающего все карты каждого игрока (все три линии).
 Ответь ТОЛЬКО JSON:
 {"players":[{"position":"top|bottom|left|right","chip":"yellow|blue|white|red|unknown","nametext":"подпись","bbox":[x0,y0,x1,y1]}]}
 bbox — целые числа от 0 до 1000 (тысячные доли ширины и высоты фото): [левый, верхний, правый, нижний].
-Ровно 4 игрока."""
+Верни один элемент на игрока, без пропусков и повторов; число игроков на фото — от 2 до 8."""
 
 P_CARDS = """На кропе — 13 карт одного игрока в китайский покер (OFC). Для каждой карты укажи её значение и координаты центра карты в долях изображения: x — слева направо 0..1, y — сверху вниз 0..1.
 Ответь ТОЛЬКО JSON: {"cards":[{"c":"Ah","x":0.12,"y":0.34}, ...]} — ровно 13 карт.
@@ -82,9 +83,8 @@ def norm_line(arr, need):
     if not isinstance(arr, list):
         arr = []
     out = [norm_card(x) for x in arr]
-    if len(out) < need:
-        out += ['??'] * (need - len(out))
-    return out[:need]
+    # Do not let missing cards become plausible-looking placeholder entries.
+    return [c for c in out if c != '??']
 
 
 def parse_cards_xy(txt):
@@ -101,7 +101,10 @@ def parse_cards_xy(txt):
             x = float(it.get('x')); y = float(it.get('y'))
         except Exception:
             continue
-        out.append((norm_card(it.get('c')), x, y))
+        card = norm_card(it.get('c'))
+        if card == '??':
+            continue
+        out.append((card, x, y))
     return out
 
 
@@ -181,8 +184,8 @@ def recognize(raw_jpeg):
     cost += c
     boxes = parse_json(txt)
     players = boxes.get('players') or []
-    if len(players) != 4:
-        warnings.append('найдено не 4 расклада: %d' % len(players))
+    if not (MIN_SEATS <= len(players) <= MAX_SEATS):
+        warnings.append('найдено раскладов вне диапазона 2..8: %d' % len(players))
 
     result = []
     for p in players:
@@ -192,15 +195,18 @@ def recognize(raw_jpeg):
             warnings.append('нет bbox у ' + str(pos))
             continue
         vals = [float(v) for v in b]
-        mx = max(vals)
-        if mx <= 1.0:
-            vals = [v * 100.0 for v in vals]          # доли 0..1
-        elif mx <= 100.0:
+        scale = min(1.0, 1200.0 / max(W, H))
+        model_w, model_h = W * scale, H * scale
+        mx, my = max(vals[0], vals[2]), max(vals[1], vals[3])
+        if mx <= 1.0 and my <= 1.0:
+            vals = [vals[0] * 100.0, vals[1] * 100.0, vals[2] * 100.0, vals[3] * 100.0]
+        elif mx <= 100.0 and my <= 100.0:
             pass                                      # проценты
-        elif mx <= 1000.0:
+        elif mx <= 1000.0 and my <= 1000.0:
             vals = [v / 10.0 for v in vals]           # тысячные 0..1000
         else:
-            vals = [v * 100.0 / 1200.0 for v in vals]  # пиксели картинки 1200px
+            vals = [vals[0] * 100.0 / model_w, vals[1] * 100.0 / model_h,
+                    vals[2] * 100.0 / model_w, vals[3] * 100.0 / model_h]
         x0, y0, x1, y1 = [max(0.0, min(100.0, v)) / 100.0 for v in vals]
         if x1 <= x0 or y1 <= y0:
             warnings.append('плохой bbox у ' + str(pos))
@@ -227,17 +233,22 @@ def recognize(raw_jpeg):
         }
         result.append(ent)
 
-    # ретрай для игроков с '??' или дублями (второй проход с temperature 0.35)
+    # До 4 игроков используется одна колода, при 5–8 — две; повтор карты
+    # сверх этого лимита (включая внутри одной руки) требует повторного чтения.
+    deck_limit = 2 if len(result) > 4 else 1
+
+    # ретрай для игроков с '??' или превышением лимита копий
     def issues(pls):
-        seen, bad = {}, set()
+        copies, bad = {}, set()
         for i, pl in enumerate(pls):
             for c in pl['top'] + pl['mid'] + pl['bot']:
                 if c == '??':
                     bad.add(i)
                     continue
-                if c in seen and seen[c] != i:
-                    bad.add(i); bad.add(seen[c])
-                seen.setdefault(c, i)
+                copies.setdefault(c, []).append(i)
+        for owners in copies.values():
+            if len(owners) > deck_limit:
+                bad.update(owners)
         return bad
 
     bad = issues(result)
@@ -267,7 +278,7 @@ def recognize(raw_jpeg):
             if len(issues(trial)) < len(issues(result)):
                 result[i].update(cand)
 
-    # проверки: дубли карт между игроками и внутри, '??'
+    # проверки: дубли сверх доступных колод и '??'
     seen = {}
     for i, pl in enumerate(result):
         allc = pl['top'] + pl['mid'] + pl['bot']
@@ -275,9 +286,11 @@ def recognize(raw_jpeg):
             if card == '??':
                 warnings.append('непрочитанная карта у ' + pl['position'])
                 continue
-            if card in seen and seen[card] != i:
-                warnings.append('дубль карты %s: %s и %s' % (card, result[seen[card]]['position'], pl['position']))
-            seen.setdefault(card, i)
+            seen.setdefault(card, []).append(i)
+    for card, owners in seen.items():
+        if len(owners) > deck_limit:
+            positions = ', '.join(result[i]['position'] for i in owners)
+            warnings.append('дубль карты %s сверх лимита %d: %s' % (card, deck_limit, positions))
 
     return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)),
             'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
@@ -285,8 +298,9 @@ def recognize(raw_jpeg):
 
 
 def _hand_sig(h):
-    return tuple(sorted((h or {}).get(ln) or [] for ln in ('top', 'mid', 'bot')))
-
+    if not isinstance(h, dict):
+        return None
+    return tuple(tuple(sorted(h.get(ln) or [])) for ln in ('top', 'mid', 'bot'))
 
 def load_shared_state():
     try:
@@ -328,6 +342,8 @@ def save_shared_state(obj):
     tmp = STATE_PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(obj, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, STATE_PATH)
 
 
@@ -361,13 +377,38 @@ def shared_state_post(body):
         if cur_state and cur_host is not None and cur_host != who and new_host != cur_host:
             return 403, {'ok': False, 'error': 'ведущего меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
         is_host = (cur_host == who)
-        all_empty = all(not (h.get('top') or h.get('mid') or h.get('bot')) for h in new_hands if isinstance(h, dict))
-        if cur_state and not all_empty and not is_host:
-            for j in range(len(new_hands)):
+        if cur_state and not is_host:
+            if len(new_hands) != len(cur_hands):
+                return 403, {'ok': False, 'error': 'число рук меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
+            for j in range(max(len(new_hands), len(cur_hands))):
                 if j == who:
                     continue
-                if j < len(cur_hands) and _hand_sig(cur_hands[j]) != _hand_sig(new_hands[j]):
+                old_hand = cur_hands[j] if j < len(cur_hands) else None
+                new_hand = new_hands[j] if j < len(new_hands) else None
+                if _hand_sig(old_hand) != _hand_sig(new_hand):
                     return 403, {'ok': False, 'error': 'нельзя менять чужой расклад', 'rev': cur['rev'], 'state': cur_state}
+            protected = ('deals', 'closed', 'names', 'seats', 'profiles', 'startedAt', 'host')
+            if any(new_state.get(k) != cur_state.get(k) for k in protected):
+                return 403, {'ok': False, 'error': 'эти поля меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
+        # Защита от копий раунда: одна и та же раздача (те же карты и очки)
+        # не может попасть в серию дважды, даже если сохраняли с двух устройств.
+        if isinstance(new_state.get('deals'), list):
+            def _deal_sig(d):
+                if not isinstance(d, dict):
+                    return None
+                return json.dumps([bool(d.get('manual')), d.get('scores'), d.get('hands')], sort_keys=True)
+            seen = set()
+            cleaned = []
+            for d in new_state['deals']:
+                s = _deal_sig(d)
+                if s and s in seen:
+                    continue
+                if s:
+                    seen.add(s)
+                cleaned.append(d)
+            if len(cleaned) != len(new_state['deals']):
+                new_state = dict(new_state)
+                new_state['deals'] = cleaned
         cur['rev'] += 1
         cur['state'] = new_state
         save_shared_state(cur)
@@ -438,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith('/api/names'):
             names = None
             try:
-                with open(NAMES_PATH, encoding='utf-8') as f:
+                with NAMES_LOCK, open(NAMES_PATH, encoding='utf-8') as f:
                     names = json.load(f).get('names')
             except Exception:
                 names = None
@@ -502,8 +543,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('нужно 2..8 строк')
                 names = [x.strip()[:40] or ('Игрок %d' % (i + 1)) for i, x in enumerate(names)]
                 os.makedirs(os.path.dirname(NAMES_PATH), exist_ok=True)
-                with open(NAMES_PATH, 'w', encoding='utf-8') as f:
-                    json.dump({'names': names, 'saved': time.strftime('%Y-%m-%d %H:%M:%S')}, f, ensure_ascii=False)
+                tmp = NAMES_PATH + '.tmp'
+                with NAMES_LOCK:
+                    with open(tmp, 'w', encoding='utf-8') as f:
+                        json.dump({'names': names, 'saved': time.strftime('%Y-%m-%d %H:%M:%S')}, f, ensure_ascii=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, NAMES_PATH)
                 self._send(200, {'ok': True, 'names': names})
             except Exception as e:
                 self._send(400, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
