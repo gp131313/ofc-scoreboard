@@ -19,6 +19,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image
@@ -28,6 +29,22 @@ KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.1-pro-preview'
 MAX_BODY = 16 * 1024 * 1024
+LOG_PATH = os.path.expanduser('~/.hermes/state/ofc-recognize.log')
+ASK_SEM = threading.Semaphore(4)   # одновременно к RouterAI — не больше 4 запросов
+ASK_ATTEMPTS = 3                   # повторы при сетевой ошибке/429/5xx
+
+
+def log_event(rec):
+    """Журнал распознаваний (JSONL): время, расклады, предупреждения, длительность, стоимость."""
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        rec = dict(rec, ts=time.strftime('%Y-%m-%d %H:%M:%S'))
+        with open(LOG_PATH, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    except Exception:
+        pass
+
+
 NAMES_PATH = os.path.expanduser('~/.hermes/state/ofc-names.json')
 STATE_PATH = os.path.expanduser('~/.hermes/state/ofc-state.json')
 STATE_LOCK = threading.Lock()
@@ -142,11 +159,26 @@ def cards_to_lines(cards):
 def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0):
     body = {'model': MODEL, 'max_tokens': max_tokens, 'temperature': temperature,
             'messages': [{'role': 'user', 'content': content_blocks}]}
-    req = urllib.request.Request(BASE + '/chat/completions', data=json.dumps(body).encode(),
-                                 headers={'Authorization': 'Bearer ' + api_key(),
-                                          'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        d = json.load(r)
+    payload = json.dumps(body).encode()
+    d = None
+    last = None
+    for attempt in range(1, ASK_ATTEMPTS + 1):
+        try:
+            with ASK_SEM:                      # не больше 4 запросов к RouterAI разом
+                req = urllib.request.Request(BASE + '/chat/completions', data=payload,
+                                             headers={'Authorization': 'Bearer ' + api_key(),
+                                                      'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    d = json.load(r)
+            break
+        except Exception as e:
+            last = e
+            log_event({'event': 'ask_error', 'attempt': attempt,
+                       'error': '%s: %s' % (type(e).__name__, e)})
+            if attempt < ASK_ATTEMPTS:
+                time.sleep(2.0 * attempt)
+    if d is None:
+        raise last
     msg = d['choices'][0]['message']
     txt = msg.get('content') or msg.get('reasoning_content') or ''
     cost = (d.get('usage') or {}).get('cost') or 0
@@ -186,10 +218,16 @@ def recognize(raw_jpeg):
     cost += c
     boxes = parse_json(txt)
     players = boxes.get('players') or []
-    if not (MIN_SEATS <= len(players) <= MAX_SEATS):
-        warnings.append('найдено раскладов вне диапазона 2..8: %d' % len(players))
+    if not players:
+        warnings.append('модель не нашла ни одного расклада')
+    elif len(players) > MAX_SEATS:
+        warnings.append('найдено раскладов больше %d: %d' % (MAX_SEATS, len(players)))
 
-    result = []
+    # Кропы всех раскладов читаем параллельно: раньше 1 bbox + N кропов шли
+    # последовательно, и при 4 игроках один прогон занимал минуты.
+    jobs = []
+    scale = min(1.0, 1200.0 / max(W, H))
+    model_w, model_h = W * scale, H * scale
     for p in players:
         pos = p.get('position') or '?'
         b = p.get('bbox') or []
@@ -197,8 +235,6 @@ def recognize(raw_jpeg):
             warnings.append('нет bbox у ' + str(pos))
             continue
         vals = [float(v) for v in b]
-        scale = min(1.0, 1200.0 / max(W, H))
-        model_w, model_h = W * scale, H * scale
         mx, my = max(vals[0], vals[2]), max(vals[1], vals[3])
         if mx <= 1.0 and my <= 1.0:
             vals = [vals[0] * 100.0, vals[1] * 100.0, vals[2] * 100.0, vals[3] * 100.0]
@@ -216,22 +252,36 @@ def recognize(raw_jpeg):
         padx, pady = (x1 - x0) * 0.06, (y1 - y0) * 0.06
         box = (int(max(0.0, x0 - padx) * W), int(max(0.0, y0 - pady) * H),
                int(min(1.0, x1 + padx) * W), int(min(1.0, y1 + pady) * H))
+        jobs.append((pos, vals, box))
+
+    def read_one(job):
+        pos, vals, box = job
         crop = im.crop(box)
         ct, c2 = ask([{'type': 'text', 'text': P_CARDS}, img_block(crop, 1400)])
-        cost += c2
+        warn = None
         try:
             lines = cards_to_lines(parse_cards_xy(ct))
         except Exception as e:
-            warnings.append('не разобрал расклад у ' + str(pos) + ': ' + str(e))
+            warn = 'не разобрал расклад у ' + str(pos) + ': ' + str(e)
             lines = {'top': ['??'] * 3, 'mid': ['??'] * 5, 'bot': ['??'] * 5}
-        ent = {
-            'position': pos,
-            'top': lines['top'],
-            'mid': lines['mid'],
-            'bot': lines['bot'],
-            'bbox': [round(v, 1) for v in vals],
-        }
-        result.append(ent)
+        return {'ent': {
+                    'position': pos,
+                    'top': lines['top'],
+                    'mid': lines['mid'],
+                    'bot': lines['bot'],
+                    'bbox': [round(v, 1) for v in vals],
+                }, 'warn': warn, 'cost': c2}
+
+    outs = []
+    if jobs:
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
+            outs = list(ex.map(read_one, jobs))
+    result = []
+    for o in outs:
+        if o['warn']:
+            warnings.append(o['warn'])
+        cost += o['cost']
+        result.append(o['ent'])
 
     # До 4 игроков используется одна колода, при 5–8 — две; повтор карты
     # сверх этого лимита (включая внутри одной руки) требует повторного чтения.
@@ -253,7 +303,7 @@ def recognize(raw_jpeg):
 
     bad = issues(result)
     if bad:
-        for i in sorted(bad):
+        def retry_one(i):
             ent = result[i]
             b = ent['bbox']
             x0, y0, x1, y1 = [float(v) / 100.0 for v in b]
@@ -261,17 +311,24 @@ def recognize(raw_jpeg):
             box = (int(max(0.0, x0 - padx) * W), int(max(0.0, y0 - pady) * H),
                    int(min(1.0, x1 + padx) * W), int(min(1.0, y1 + pady) * H))
             if box[2] <= box[0] or box[3] <= box[1]:
-                continue
+                return i, None, 0.0
             crop = im.crop(box)
             others = sorted({c for j, pl in enumerate(result) if j != i
                              for c in pl['top'] + pl['mid'] + pl['bot'] if c != '??'})
             hint = P_CARDS + '\nУ других игроков уже есть карты: ' + ', '.join(others) + \
                 ' — этих карт в данной руке быть не может.'
             ct, c2 = ask([{'type': 'text', 'text': hint}, img_block(crop, 1400)], temperature=0.35)
-            cost += c2
             try:
                 cand = cards_to_lines(parse_cards_xy(ct))
             except Exception:
+                cand = None
+            return i, cand, c2
+
+        with ThreadPoolExecutor(max_workers=min(4, len(bad))) as ex:
+            retries = list(ex.map(retry_one, sorted(bad)))
+        for i, cand, c2 in retries:
+            cost += c2
+            if not cand:
                 continue
             trial = [dict(x) for x in result]
             trial[i].update(cand)
@@ -562,11 +619,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(413, {'ok': False, 'error': 'пустое или слишком большое фото (%d байт)' % n})
             return
         raw = self.rfile.read(n)
+        t0 = time.time()
         try:
             res = recognize(raw)
-            self._send(200, res)
         except Exception as e:
+            log_event({'event': 'error', 'ip': self.client_address[0], 'bytes': len(raw),
+                       'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})
             self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
+            return
+        log_event({'event': 'recognize', 'ip': self.client_address[0], 'bytes': len(raw),
+                   'players': len(res.get('players') or []),
+                   'positions': [p.get('position') for p in (res.get('players') or [])],
+                   'warnings': res.get('warnings') or [],
+                   'seconds': res.get('seconds'), 'cost': res.get('cost'),
+                   'wall': round(time.time() - t0, 1)})
+        self._send(200, res)
 
     def log_message(self, fmt, *args):
         sys.stderr.write('%s - %s\n' % (time.strftime('%H:%M:%S'), fmt % args))

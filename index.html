@@ -2244,7 +2244,7 @@ function showRecognized(d){
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
     return;
   }
-  let html = '<h2>Распознано с фото</h2>';
+  let html = '<h2>Распознано с фото' + (d.seconds ? ' — ' + Math.round(d.seconds) + ' с' : '') + '</h2>';
   const meTag = (who && who.type === 'player' && !isHost()) ? who.idx : null;
   const hostIdx = (state.host != null && state.host >= 0 && state.host < seats()) ? state.host : 0;
   // для игрока: его расклад ищем по позиции (верх/низ/слева/справа), иначе первый
@@ -2342,7 +2342,7 @@ function showRecognized(d){
 let lastRecognitionPhoto = null;
 
 async function runRecognition(photo){
-  openModal('<h2>Распознаю расклады…</h2><p class="muted">Фото отправлено, модель читает карты. Обычно 40–80 секунд — не закрывайте окно.</p><div class="spinner"></div>');
+  openModal('<h2>Распознаю расклады…</h2><p class="muted">Фото отправлено, модель читает карты. Обычно 30–60 секунд — не закрывайте окно.</p><div class="spinner"></div>');
   try {
     const res = await fetch('/api/recognize', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
     const d = await res.json();
