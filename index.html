@@ -1894,8 +1894,8 @@ function renderChart(cum){
 const DEFAULT_NAMES = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4', 'Игрок 5', 'Игрок 6', 'Игрок 7', 'Игрок 8'];
 let namesTimer = null;
 /* порядок карт в окне распознавания: 'photo' — как на фото, 'asc' — от 2 до туза */
-let rcOrder = 'photo';   // по умолчанию «как на фото» на каждое новое распознавание
-try { localStorage.removeItem('ofc.rcorder'); } catch (e) {}
+let rcOrder = 'photo';   // по умолчанию «как на фото»; выбор пользователя запоминается в ofc.rcorder
+try { const v = localStorage.getItem('ofc.rcorder'); if (v === 'asc' || v === 'photo') rcOrder = v; } catch (e) {}
 let rcSel = null;   // выбранные ведущим соответствия при переключении порядка карт
 
 function syncNamesToServer(){
@@ -2319,6 +2319,7 @@ function showRecognized(d){
       rcSel = {};
       document.querySelectorAll('#modal select.recog-sel').forEach((s, i) => { rcSel[i] = parseInt(s.value, 10); });
       rcOrder = o;
+      try { localStorage.setItem('ofc.rcorder', o); } catch (e) {}
       showRecognized(d);
     };
   });
@@ -2359,7 +2360,6 @@ async function runRecognition(photo){
     const res = await fetch('/api/recognize', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
     const d = await res.json();
     if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
-    rcOrder = 'photo';   // новое распознавание — всегда «как на фото»
     rcSel = null;
     showRecognized(d);
   } catch (err) {
