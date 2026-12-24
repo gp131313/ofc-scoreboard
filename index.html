@@ -59,6 +59,8 @@ button{font-family:inherit;}
 .line-combo{font-size:14px; font-weight:600; color:var(--txt);}
 .line-combo.pend{color:var(--accent);}
 .card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
+/* кикер: карта не из комбинации, но решающая при равных старших */
+.card.kick{outline:2px dashed #7fd4ff; outline-offset:1px; box-shadow:inset 0 0 0 999px rgba(127,212,255,.14);}
 .ah-combo{font-size:13px; font-weight:600; color:var(--txt); margin-left:4px;}
 .ah-combo.pend{color:var(--accent);}
 .tbl-wrap{overflow-x:auto;}
@@ -630,6 +632,11 @@ function comboName(row, ev){
   return nm;
 }
 
+function lineLabel(ev, ln){
+  const L = ev.lines[ln];
+  return L.name + (L.kickNote ? ' · ' + L.kickNote : '');
+}
+
 function evalHand(hand){
   const {top, mid, bot} = hand;
   const res = {complete:false, valid:false, royal:0, lines:{}};
@@ -641,9 +648,9 @@ function evalHand(hand){
   res.valid = valid;
   res.royal = valid ? (r0 + r1 + r2) : 0;
   res.lines = {
-    top: {ev: t, name: comboName(0, t), royal: r0},
-    mid: {ev: m, name: comboName(1, m), royal: r1},
-    bot: {ev: b, name: comboName(2, b), royal: r2},
+    top: {ev: t, name: comboName(0, t), royal: r0, kickNote: kickNote(comboKickers(0, t, top))},
+    mid: {ev: m, name: comboName(1, m), royal: r1, kickNote: kickNote(comboKickers(1, m, mid))},
+    bot: {ev: b, name: comboName(2, b), royal: r2, kickNote: kickNote(comboKickers(2, b, bot))},
   };
   return res;
 }
@@ -660,6 +667,25 @@ function comboParticipants(row, ev, cards){
   if (k === 7 || k === 3 || k === 1) return byRank(ev.key[0]);
   if (k === 2) return cards.filter(c => cRankNum(c) === ev.key[0] || cRankNum(c) === ev.key[1]);
   return [];
+}
+
+/* Кикеры: карты линии, не входящие в саму комбинацию, но решающие при равных
+   старших картах (пара/две пары/сет/каре). Возвращает массив карт. */
+function comboKickers(row, ev, cards){
+  const k = ev.k;
+  if (row === 0){
+    if (k === 1) return cards.filter(c => cRankNum(c) !== ev.key[0]);
+    return [];
+  }
+  if (k === 7 || k === 3 || k === 1) return cards.filter(c => cRankNum(c) !== ev.key[0]);
+  if (k === 2) return cards.filter(c => cRankNum(c) !== ev.key[0] && cRankNum(c) !== ev.key[1]);
+  return [];
+}
+
+function kickNote(kick){
+  const rs = [...new Set((kick || []).map(cRankNum))].sort((a, b) => b - a);
+  if (!rs.length) return '';
+  return (rs.length === 1 ? 'кикер ' : 'кикеры ') + rs.map(r => RANKS[r]).join(', ');
 }
 
 function straightDrawHigh(rs){
@@ -683,7 +709,10 @@ function lineCombos(ln, cards){
   if (!cards || !cards.length) return {name: '', royal: 0, hl: [], complete: false};
   if (cards.length === maxLen){
     const ev = ln === 'top' ? ev3(cards) : ev5(cards);
-    return {name: comboName(row, ev), royal: royalty(row, ev), hl: comboParticipants(row, ev, cards), complete: true};
+    // «хай-кард» — сравниваются все карты линии, поэтому подсвечиваем их целиком
+    const hl = ev.k === 0 ? cards.slice() : comboParticipants(row, ev, cards);
+    const kick = comboKickers(row, ev, cards);
+    return {name: comboName(row, ev), royal: royalty(row, ev), hl, kick, kickNote: kickNote(kick), complete: true};
   }
   const cnt = new Map();
   cards.forEach(c => { const r = cRankNum(c); cnt.set(r, (cnt.get(r) || 0) + 1); });
@@ -692,16 +721,23 @@ function lineCombos(ln, cards){
   const quads = byCnt(4), trips = byCnt(3), pairs = byCnt(2);
   const ofRank = r => cards.filter(c => cRankNum(c) === r);
   if (ln === 'top'){
+    const kn = k => kickNote(cards.filter(c => k.indexOf(c) < 0));
     if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(0, {k: 2, key: [trips[0]]}), hl: ofRank(trips[0]), complete: false};
-    if (pairs.length) return {name: 'пара ' + RANKS[pairs[0]], royal: royalty(0, {k: 1, key: [pairs[0]]}), hl: ofRank(pairs[0]), complete: false};
+    if (pairs.length) return {name: 'пара ' + RANKS[pairs[0]], royal: royalty(0, {k: 1, key: [pairs[0]]}), hl: ofRank(pairs[0]),
+      kick: cards.filter(c => cRankNum(c) !== pairs[0]), kickNote: kn(ofRank(pairs[0])), complete: false};
     return {name: '', royal: 0, hl: [], complete: false};
   }
-  if (quads.length) return {name: 'каре ' + RANKS[quads[0]], royal: royalty(row, {k: 7, key: [quads[0], 0]}), hl: ofRank(quads[0]), complete: false};
+  if (quads.length) return {name: 'каре ' + RANKS[quads[0]], royal: royalty(row, {k: 7, key: [quads[0], 0]}), hl: ofRank(quads[0]),
+    kick: cards.filter(c => cRankNum(c) !== quads[0]), kickNote: kickNote(cards.filter(c => cRankNum(c) !== quads[0])), complete: false};
   if (trips.length && pairs.length) return {name: 'фулл-хаус', royal: royalty(row, {k: 6, key: [trips[0], pairs[0]]}), hl: cards.slice(), complete: false};
-  if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(row, {k: 3, key: [trips[0]]}), hl: ofRank(trips[0]), complete: false};
+  if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(row, {k: 3, key: [trips[0]]}), hl: ofRank(trips[0]),
+    kick: cards.filter(c => cRankNum(c) !== trips[0]), kickNote: kickNote(cards.filter(c => cRankNum(c) !== trips[0])), complete: false};
   if (pairs.length >= 2) return {name: 'две пары ' + RANKS[pairs[0]] + ', ' + RANKS[pairs[1]], royal: 0,
-    hl: cards.filter(c => cRankNum(c) === pairs[0] || cRankNum(c) === pairs[1]), complete: false};
-  if (pairs.length === 1) return {name: 'пара ' + RANKS[pairs[0]], royal: 0, hl: ofRank(pairs[0]), complete: false};
+    hl: cards.filter(c => cRankNum(c) === pairs[0] || cRankNum(c) === pairs[1]),
+    kick: cards.filter(c => cRankNum(c) !== pairs[0] && cRankNum(c) !== pairs[1]),
+    kickNote: kickNote(cards.filter(c => cRankNum(c) !== pairs[0] && cRankNum(c) !== pairs[1])), complete: false};
+  if (pairs.length === 1) return {name: 'пара ' + RANKS[pairs[0]], royal: 0, hl: ofRank(pairs[0]),
+    kick: cards.filter(c => cRankNum(c) !== pairs[0]), kickNote: kickNote(cards.filter(c => cRankNum(c) !== pairs[0])), complete: false};
   const suits = new Map();
   cards.forEach(c => { suits.set(c[1], (suits.get(c[1]) || 0) + 1); });
   const topSuit = [...suits.entries()].sort((a, b) => b[1] - a[1])[0];
@@ -1191,7 +1227,8 @@ function renderAllHands(){
       row.appendChild(lab);
       const le = lineCombos(ln, h[ln]);
       sortCards(h[ln]).forEach(c => {
-        const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : ''), cardHtml(c));
+        const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : '') +
+          ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
         b.onclick = (e) => {
           e.stopPropagation();
           if (!editMode || !canEdit(i)) return;
@@ -1209,7 +1246,7 @@ function renderAllHands(){
         row.appendChild(b);
       });
       if (le.name){
-        let txt = le.name;
+        let txt = le.name + (le.kickNote ? ' · ' + le.kickNote : '');
         if (le.royal && (le.complete ? ev.valid : true)) txt += le.complete ? ' · ' + le.royal : ' · ≈' + le.royal;
         row.appendChild(el('span', 'ah-combo' + (le.complete ? '' : ' pend'), txt));
       }
@@ -1259,7 +1296,8 @@ function renderDeal(){
     const le = lineCombos(ln, h[ln]);
     const cardsSorted = sortCards(h[ln]);
     cardsSorted.forEach(c => {
-      const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : ''), cardHtml(c));
+      const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : '') +
+        ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
       b.dataset.card = c;
       b.onclick = (e) => {
         e.stopPropagation();
@@ -1274,7 +1312,7 @@ function renderDeal(){
     }
     const comboEl = $('combo-' + ln);
     if (le.name){
-      let txt = le.name;
+      let txt = le.name + (le.kickNote ? ' · ' + le.kickNote : '');
       const roy = (le.complete && ev.complete && !ev.valid) ? 0 : le.royal;
       if (roy) txt += le.complete ? ' · роялти ' + roy : ' · ≈' + roy;
       comboEl.textContent = txt;
@@ -1380,8 +1418,8 @@ $('btn-calc').onclick = () => {
     const sc = r.scores[i];
     const lines = ev.complete
       ? (ev.valid
-          ? ev.lines.top.name + ' · ' + ev.lines.mid.name + ' · ' + ev.lines.bot.name
-          : '<span style="color:#ff9d9d">ФОЛ</span> ' + ev.lines.top.name + ' · ' + ev.lines.mid.name + ' · ' + ev.lines.bot.name)
+          ? lineLabel(ev, 'top') + ' · ' + lineLabel(ev, 'mid') + ' · ' + lineLabel(ev, 'bot')
+          : '<span style="color:#ff9d9d">ФОЛ</span> ' + lineLabel(ev, 'top') + ' · ' + lineLabel(ev, 'mid') + ' · ' + lineLabel(ev, 'bot'))
       : '—';
     rows += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
       '<td style="font-size:13px">' + lines + '</td>' +
