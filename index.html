@@ -1860,6 +1860,10 @@ function renderChart(cum){
 /* ───────────────────────── имена игроков: общее хранилище ───────────────────────── */
 const DEFAULT_NAMES = ['Игрок 1', 'Игрок 2', 'Игрок 3', 'Игрок 4', 'Игрок 5', 'Игрок 6', 'Игрок 7', 'Игрок 8'];
 let namesTimer = null;
+/* порядок карт в окне распознавания: 'photo' — как на фото, 'asc' — от 2 до туза */
+let rcOrder = 'photo';
+try { if (localStorage.getItem('ofc.rcorder') === 'asc') rcOrder = 'asc'; } catch (e) {}
+let rcSel = null;   // выбранные ведущим соответствия при переключении порядка карт
 
 function syncNamesToServer(){
   clearTimeout(namesTimer);
@@ -2201,7 +2205,12 @@ function shrinkPhoto(file, maxSide, q){
 }
 
 function rcCards(cards){
-  return (cards || []).map(c => {
+  let list = (cards || []).slice();
+  if (rcOrder === 'asc') list.sort((a, b) => {
+    if (!a || a === '??' || !b || b === '??') return 0;
+    return (cRankNum(a) - cRankNum(b)) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+  });
+  return list.map(c => {
     if (!c || c === '??') return '<span style="color:#ff9d9d">??</span>';
     const r = c[0] === 'T' ? '10' : c[0];
     return '<span style="color:' + (isRed(c) ? '#ff8a8a' : '#e8edf5') + '">' + r + SUITS[c[1]] + '</span>';
@@ -2243,8 +2252,9 @@ function showRecognized(d){
     const def = (hostIdx + i) % seats();
     let opts = '';
     if (meNow === null){
+      const cur = (rcSel && rcSel[i] != null) ? rcSel[i] : def;
       for (let k = 0; k < seats(); k++){
-        opts += '<option value="' + k + '"' + (k === def ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
+        opts += '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + escapeHtml(state.names[k]) + '</option>';
       }
     }
     const chipCls = (CHIP_TO_PLAYER[p.chip] != null) ? ' c' + CHIP_TO_PLAYER[p.chip] : '';
@@ -2265,9 +2275,27 @@ function showRecognized(d){
     html += '</div>';
   });
   html += '</div>';
-  html += '<div class="row modal-actions"><button class="btn" onclick="closeModal()">Отмена</button>' +
+  // переключатель порядка карт в просмотре распознанного
+  html += '<div class="seg" id="recog-order" style="margin-top:12px">' +
+    '<button data-o="asc"' + (rcOrder === 'asc' ? ' class="on"' : '') + '>2 → A</button>' +
+    '<button data-o="photo"' + (rcOrder === 'photo' ? ' class="on"' : '') + '>как на фото</button></div>';
+  html += '<div class="row modal-actions"><button class="btn" id="btn-recog-cancel">Отмена</button>' +
     '<button class="btn primary" id="btn-apply-recog">Заполнить раздачу</button></div>';
   openModal(html);
+  $('btn-recog-cancel').onclick = () => { rcSel = null; closeModal(); };
+  const segBox = $('recog-order');
+  if (segBox) segBox.querySelectorAll('button').forEach(b => {
+    b.onclick = () => {
+      const o = b.dataset.o;
+      if (o === rcOrder) return;
+      // сохраняем уже выбранные соответствия, чтобы перерисовка их не сбросила
+      rcSel = {};
+      document.querySelectorAll('#modal select.recog-sel').forEach((s, i) => { rcSel[i] = parseInt(s.value, 10); });
+      rcOrder = o;
+      try { localStorage.setItem('ofc.rcorder', o); } catch (e) {}
+      showRecognized(d);
+    };
+  });
   $('btn-apply-recog').onclick = () => {
     const meIdx = (who && who.type === 'player' && !isHost()) ? who.idx : null;
     let picks;
@@ -2291,6 +2319,7 @@ function showRecognized(d){
     state.cur.line = 'top';
     noteGameStart();
     dealMode = 'all';
+    rcSel = null;
     save(); closeModal(); switchView('deal'); renderDeal();
     window.scrollTo({top:0});
   };
