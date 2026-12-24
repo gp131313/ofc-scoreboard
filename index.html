@@ -68,7 +68,10 @@ button{font-family:inherit;}
 .stbl th:first-child, .stbl td:first-child{text-align:left;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
-.photo-cta{display:flex; gap:8px; justify-content:center; margin:0 0 10px;}
+.photo-cta{display:flex; gap:8px; justify-content:center; margin:0 0 10px; flex-wrap:wrap;}
+.photo-main{animation:photoPulse 2.4s ease-in-out infinite;}
+@keyframes photoPulse{0%,100%{box-shadow:0 6px 20px rgba(79,156,249,.35); transform:scale(1)}50%{box-shadow:0 8px 28px rgba(79,156,249,.65); transform:scale(1.015)}}
+@media (prefers-reduced-motion:reduce){.photo-main{animation:none;}}
 .fix-btn{flex:0 0 auto; padding:14px 14px; font-size:15px; font-weight:700; background:#3a2b16; color:#ffd54a; border:1px solid #6b5320;}
 .fix-btn.on{background:#ffd54a; color:#1a1200; border-color:#ffd54a;}
 .fix-mode{background:rgba(255,213,74,.12); border:1px solid rgba(255,213,74,.45); color:#ffe08a; padding:8px 10px; border-radius:10px; margin:0 0 8px; font-size:14px;}
@@ -256,7 +259,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <section id="view-deal">
     <div class="photo-cta">
       <button class="btn photo-main" id="btn-photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg>Сфотографировать стол</button>
-      <button class="btn fix-btn" id="btn-fix">Исправить ошибку</button>
+      <button class="btn fix-btn" id="btn-fix">Карты распознались неверно — повтори!</button>
     </div>
     <div id="fix-log"></div>
     <div class="players" id="players-row"></div>
@@ -527,6 +530,13 @@ function cmpEv(a, b){
   if (a.k !== b.k) return a.k < b.k ? -1 : 1;
   return cmpKey(a.key, b.key);
 }
+// Для фола сравниваются категории в одной шкале: хай/пара/две пары/сет/стрит/флеш/фулл/каре/СФ.
+function cmpLineEv(rowA, a, rowB, b){
+  const strength = (row, ev) => row === 0 ? (ev.k === 2 ? 3 : ev.k) : ev.k;
+  const sa = strength(rowA, a), sb = strength(rowB, b);
+  if (sa !== sb) return sa < sb ? -1 : 1;
+  return cmpKey(a.key, b.key);
+}
 
 function ev5(cards){
   const rs = cards.map(cRankNum).sort((x, y) => y - x);
@@ -580,7 +590,7 @@ function ev3(cards){
     return {k:2, key:[trip]};
   }
   const pair = entries.find(e => e[1] === 2);
-  if (pair) return {k:1, key:[pair[0]]};
+  if (pair) return {k:1, key:[pair[0], ...entries.filter(e => e[0] !== pair[0]).map(e => e[0]).sort((a, b) => b - a)]};
   return {k:0, key:rs.slice()};
 }
 
@@ -614,7 +624,7 @@ function evalHand(hand){
   const res = {complete:false, valid:false, royal:0, lines:{}};
   if (top.length !== 3 || mid.length !== 5 || bot.length !== 5) return res;
   const t = ev3(top), m = ev5(mid), b = ev5(bot);
-  const valid = cmpEv(b, m) >= 0 && cmpEv(m, t) >= 0;
+  const valid = cmpLineEv(2, b, 1, m) >= 0 && cmpLineEv(1, m, 0, t) >= 0;
   const r0 = royalty(0, t), r1 = royalty(1, m), r2 = royalty(2, b);
   res.complete = true;
   res.valid = valid;
@@ -696,7 +706,8 @@ function pairResult(A, B){
   if (!B.valid) return {si: 6, detail: ['фол B (−6)']};
   let w = 0;
   for (const line of ['top', 'mid', 'bot']){
-    const c = cmpEv(A.lines[line].ev, B.lines[line].ev);
+    const row = line === 'top' ? 0 : line === 'mid' ? 1 : 2;
+    const c = cmpLineEv(row, A.lines[line].ev, row, B.lines[line].ev);
     if (c > 0) w++; else if (c < 0) w--;
   }
   let si = w;
@@ -886,10 +897,14 @@ async function pushState(){
   pushTimer = null;
   if (!who || who.type !== 'player'){ pendingPush = false; return; }
   try{
+    const fail = (msg, serverState) => {
+      pendingPush = false;
+      if (serverState && msg.status === 403) applyRemote(msg.rev, serverState);
+      toast('Синхронизация не выполнена: ' + escapeHtml(msg.error || ('HTTP ' + msg.status)) + '. Локальные данные сохранены.');
+    };
     const r = await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rev: remoteRev, state: state, who: who.idx }) });
     const d = await r.json();
-    pendingPush = false;
     if (r.status === 409 && d.state){
       const myHand = state.cur.hands[who.idx];
       applyRemote(d.rev, d.state);
@@ -897,9 +912,15 @@ async function pushState(){
       saveLocal(); renderAll();
       schedulePush();
     } else if (d.ok){
+      pendingPush = false;
       remoteRev = d.rev;
+    } else {
+      fail(Object.assign(d, {status: r.status}), d.state);
     }
-  }catch(e){ pendingPush = false; }
+  }catch(e){
+    pendingPush = false;
+    toast('Сервер недоступен; локальные данные сохранены.');
+  }
 }
 
 let appliedOnce = false;
@@ -1166,7 +1187,7 @@ function renderDeal(){
   if (mmb) mmb.textContent = dealMode === 'input' ? 'Все расклады' : 'Ручной ввод карт';
   const fb = $('btn-fix');
   if (fb){
-    fb.textContent = editMode ? 'Готово' : 'Исправить ошибку';
+    fb.textContent = editMode ? 'Готово' : 'Карты распознались неверно — повтори!';
     fb.classList.toggle('on', editMode);
   }
   renderFixLog();
@@ -1373,7 +1394,7 @@ $('btn-manual').onclick = () => {
 /* кнопки раздачи */
 $('btn-clear-player').onclick = () => {
   state.cur.hands[state.cur.active] = blankHand();
-  state.cur.line = 'top'; state.cur.fixes = []; save(); renderDeal();
+  state.cur.line = 'top'; save(); renderDeal();
 };
 $('btn-clear-deal').onclick = () => {
   state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
@@ -1459,7 +1480,7 @@ function buildSeriesRecord(deals, names, startedAt, id){
   };
   const N = rec.names.length;
   rec.totals = Array(N).fill(0);
-  rec.players = Array.from({length: N}, () => ({rounds: 0, royal: 0, fouls: 0, best: 0, wins: 0}));
+  rec.players = Array.from({length: N}, () => ({rounds: 0, royal: 0, fouls: 0, best: null, wins: 0}));
   let prev = rec.startedAt || (deals.length ? deals[0].ts : null);
   deals.forEach(d => {
     const sc = (d.scores || []).slice(0, N);
@@ -1470,7 +1491,7 @@ function buildSeriesRecord(deals, names, startedAt, id){
     sc.forEach((v, i) => {
       rec.totals[i] += v;
       rec.players[i].rounds++;
-      if (v > rec.players[i].best) rec.players[i].best = v;
+      if (rec.players[i].best === null || v > rec.players[i].best) rec.players[i].best = v;
     });
     (d.hands || []).slice(0, N).map(evalHand).forEach((ev, i) => {
       if (!ev.complete) return;
@@ -1484,10 +1505,10 @@ function buildSeriesRecord(deals, names, startedAt, id){
       });
     });
   });
-  let wi = 0;
-  for (let k = 1; k < rec.totals.length; k++) if (rec.totals[k] > rec.totals[wi]) wi = k;
-  rec.winner = wi;
-  rec.players[wi].wins = 1;
+  const maximum = rec.totals.length ? Math.max(...rec.totals) : null;
+  const winners = maximum === null ? [] : rec.totals.map((v, i) => v === maximum ? i : -1).filter(i => i >= 0);
+  rec.winner = winners.length === 1 ? winners[0] : null;
+  winners.forEach(i => { rec.players[i].wins = 1 / winners.length; });
   return rec;
 }
 
@@ -1497,14 +1518,13 @@ function closeSeries(){
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
   if (!confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
   const text = resultsText();
-  ensureProfiles();
-  const ids = state.profiles.map(p => (p.tg || '').trim());
-  const recipients = Array.from(new Set(ids.filter(tg => /^-?\d{5,}$/.test(tg))));
+  const recipients = ['-1001686371677'];
   ensureClosed();
   const rec = buildSeriesRecord(deals, state.names, state.startedAt);
   rec.no = state.closed.length + 1;
   state.closed.push(rec);
   state.deals = [];
+  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
   state.startedAt = null;
   save();
   renderAll();
@@ -1542,6 +1562,7 @@ function renderStats(){
   }
   const names = state.names;
   const N = Math.max(names.length, ...series.map(x => (x.totals || []).length || 0));
+  const nmFor = (x, i) => (x.names && x.names[i]) || ('Игрок ' + (i + 1));
   const nm = i => names[i] || ('Игрок ' + (i + 1));
   const closedCount = series.filter(x => x.id !== 'cur').length;
   const roundsAll = series.reduce((a, x) => a + x.rounds, 0);
@@ -1555,14 +1576,14 @@ function renderStats(){
   h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>№</th><th>Дата</th><th>Длит.</th><th>Раун.</th>' +
     '<th>Победитель</th><th>Правки</th>' + names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '</tr></thead><tbody>';
   series.slice().reverse().forEach(x => {
-    const dt = x.startedAt || (x.deals[0] ? x.deals[0].ts : null);
+    const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
     const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
     h += '<tr' + (x.id === 'cur' ? ' class="cur-row"' : '') + '>' +
       '<td>' + (x.id === 'cur' ? 'тек.' : (x.no || '')) + '</td>' +
       '<td>' + dateStr + '</td>' +
       '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
       '<td>' + x.rounds + '</td>' +
-      '<td>' + escapeHtml(((x.names && x.names[x.winner]) || names[x.winner] || ('Игрок ' + (x.winner + 1)))) + ' <b>' + (x.totals[x.winner] > 0 ? '+' : '') + x.totals[x.winner] + '</b></td>' +
+      '<td>' + (x.winner == null ? 'ничья' : escapeHtml(nmFor(x, x.winner)) + ' <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
       '<td class="num">' + (x.deals || []).reduce((a, dd) => a + (dd.fixes || 0), 0) + '</td>' +
       x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
       '</tr>';
@@ -1570,7 +1591,7 @@ function renderStats(){
   h += '</tbody></table></div></div>';
 
   // ── Игроки
-  const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: 0, wins: 0}));
+  const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: null, wins: 0}));
   series.forEach(x => {
     for (let i = 0; i < N; i++){
       if (!(x.totals && i < x.totals.length)) continue;
@@ -1580,7 +1601,7 @@ function renderStats(){
       agg[i].total += x.totals[i] || 0;
       agg[i].royal += pl.royal || 0;
       agg[i].fouls += pl.fouls || 0;
-      agg[i].best = Math.max(agg[i].best, pl.best || 0);
+      if (pl.best != null) agg[i].best = agg[i].best === null ? pl.best : Math.max(agg[i].best, pl.best);
       agg[i].wins += pl.wins || 0;
     }
   });
@@ -1595,7 +1616,7 @@ function renderStats(){
       '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
       '<td class="num">' + a.avg.toFixed(2) + '</td>' +
       '<td class="num">' + a.wins + '</td>' +
-      '<td class="num">' + (a.best > 0 ? '+' + a.best : a.best) + '</td>' +
+      '<td class="num">' + (a.best === null ? '—' : (a.best > 0 ? '+' + a.best : a.best)) + '</td>' +
       '<td class="num">' + a.royal + '</td>' +
       '<td class="num">' + a.fouls + '</td></tr>';
   });
@@ -1776,18 +1797,16 @@ function setSeats(n){
   if (n === old) return;
   if (n < old){
     const hasCards = state.cur.hands.slice(n).some(h => h.top.length + h.mid.length + h.bot.length);
-    const hasDeals = (state.deals || []).some(d => (d.scores || []).length > n);
+    const hasDeals = (state.deals || []).length > 0;
     if ((hasCards || hasDeals) &&
-        !confirm('У игроков ' + (n + 1) + '–' + old + ' есть карты в текущей раздаче или очки в серии — они пропадут. Уменьшить число игроков?')) return;
+        !confirm('У игроков ' + (n + 1) + '–' + old + ' есть карты в текущей раздаче или идёт серия. Изменить состав можно только после закрытия/архивации серии. Продолжить?')) return;
   }
+  if (n < old && (state.deals || []).length) return;
   state.seats = n;
   while (state.names.length < n) state.names.push('Игрок ' + (state.names.length + 1));
   state.names = state.names.slice(0, n);
   while (state.cur.hands.length < n) state.cur.hands.push(blankHand());
   state.cur.hands = state.cur.hands.slice(0, n);
-  if (n < old){
-    (state.deals || []).forEach(d => { if (Array.isArray(d.scores) && d.scores.length > n) d.scores = d.scores.slice(0, n); });
-  }
   ensureProfiles();
   if (state.host != null && state.host >= n) state.host = null;
   if (who && who.type === 'player' && who.idx >= n){
@@ -2155,15 +2174,12 @@ function showRecognized(d){
   };
 }
 
-$('btn-photo').onclick = () => $('file-photo').click();
-$('file-photo').onchange = async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  e.target.value = '';
+let lastRecognitionPhoto = null;
+
+async function runRecognition(photo){
   openModal('<h2>Распознаю расклады…</h2><p class="muted">Фото отправлено, модель читает карты. Обычно 40–80 секунд — не закрывайте окно.</p><div class="spinner"></div>');
   try {
-    const blob = await shrinkPhoto(f, 2000, 0.86);
-    const res = await fetch('/api/recognize', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+    const res = await fetch('/api/recognize', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
     const d = await res.json();
     if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
     showRecognized(d);
@@ -2172,6 +2188,26 @@ $('file-photo').onchange = async (e) => {
       '</div><p class="muted">Проверьте, что планшет в домашней сети и сервис распознавания запущен (фото обрабатывается на CT 108).</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
   }
+}
+
+$('btn-photo').onclick = () => $('file-photo').click();
+$('file-photo').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  e.target.value = '';
+  try {
+    lastRecognitionPhoto = await shrinkPhoto(f, 2000, 0.86);
+    await runRecognition(lastRecognitionPhoto);
+  } catch (err) {
+    openModal('<h2>Не получилось открыть фото</h2><div class="err">' + escapeHtml(err.message || String(err)) + '</div><button class="btn" onclick="closeModal()">Закрыть</button>');
+  }
+};
+$('btn-fix').onclick = () => {
+  if (isGuest()) return;
+  if (lastRecognitionPhoto){ runRecognition(lastRecognitionPhoto); return; }
+  editMode = !editMode;
+  if (editMode) dealMode = 'all';
+  renderDeal();
 };
 
 /* ───────────────────────── подключение устройства (QR) ───────────────────────── */
