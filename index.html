@@ -63,10 +63,42 @@ button{font-family:inherit;}
 .stbl th:first-child, .stbl td:first-child{text-align:left;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
-.photo-cta{display:flex; gap:8px; justify-content:center; margin:0 0 10px; flex-wrap:wrap;}
-.photo-main{animation:photoPulse 2.4s ease-in-out infinite;}
-@keyframes photoPulse{0%,100%{box-shadow:0 6px 20px rgba(79,156,249,.35); transform:scale(1)}50%{box-shadow:0 8px 28px rgba(79,156,249,.65); transform:scale(1.015)}}
-@media (prefers-reduced-motion:reduce){.photo-main{animation:none;}}
+.photo-stage{display:flex; flex-direction:column; align-items:center; gap:10px; position:sticky; top:0; z-index:40;
+  padding:6px 0 4px; margin:0 0 10px;}
+.photo-main{position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center;
+  width:100%; height:58px; padding:0 18px; border-radius:16px; border:5px solid #0b0e14; cursor:pointer;
+  color:#fff; font-weight:900; font-size:17px; letter-spacing:.01em; text-shadow:0 2px 0 rgba(0,0,0,.45);
+  background:linear-gradient(100deg,#ff4d6d,#ff9f1c,#ffd60a,#38d9a9,#4dabf7,#b197fc,#ff4d6d);
+  background-size:400% 100%;
+  box-shadow:0 8px 0 #2b2f3a, 0 16px 30px rgba(0,0,0,.45);
+  transition:height .55s cubic-bezier(.2,.8,.2,1), font-size .4s ease, border-radius .4s ease, gap .4s ease;
+  animation:photoFlow 8s linear infinite;
+}
+.photo-main svg{width:22px; height:22px; flex:0 0 auto; margin-right:0; transition:width .4s ease, height .4s ease;}
+.photo-label{display:block;}
+.photo-sub{display:none; font-size:14px; font-weight:700; opacity:.95; text-shadow:0 1px 0 rgba(0,0,0,.45);}
+.photo-main::before, .photo-main::after{content:'✨'; position:absolute; font-size:0; opacity:0; pointer-events:none;}
+@keyframes photoFlow{to{background-position:400% 0;}}
+@keyframes photoWobble{0%,100%{transform:rotate(-.5deg) scale(1);} 50%{transform:rotate(.5deg) scale(1.012);}}
+@keyframes sparkle{0%,100%{opacity:.25; transform:scale(.8);} 50%{opacity:1; transform:scale(1.25);}}
+.photo-stage.big .photo-main{height:min(72vh, 640px); flex-direction:column; gap:14px; border-radius:30px;
+  font-size:clamp(24px, 6.4vw, 54px); padding:0 22px;
+  animation:photoFlow 8s linear infinite, photoWobble 3.4s ease-in-out infinite;
+  box-shadow:0 14px 0 #2b2f3a, 0 28px 50px rgba(0,0,0,.55);}
+.photo-stage.big .photo-main svg{width:clamp(56px, 15vw, 140px); height:clamp(56px, 15vw, 140px);}
+.photo-stage.big .photo-sub{display:block;}
+.photo-stage.big .photo-main::before{content:'✨'; font-size:clamp(22px, 4vw, 40px); top:6%; left:6%; opacity:1; animation:sparkle 1.8s ease-in-out infinite;}
+.photo-stage.big .photo-main::after{content:'📸'; font-size:clamp(22px, 4vw, 40px); bottom:6%; right:7%; opacity:1; animation:sparkle 2.2s ease-in-out infinite .4s;}
+.photo-main:active{box-shadow:0 3px 0 #2b2f3a, 0 8px 16px rgba(0,0,0,.4); transform:translateY(6px);}
+.photo-manual{display:block;}
+.photo-stage.up .photo-manual{display:none;}
+@keyframes dashIn{from{opacity:0; transform:translateY(18px);} to{opacity:1; transform:none;}}
+.photo-stage.big ~ #deal-body{display:none;}
+.photo-stage.up ~ #deal-body{animation:dashIn .45s ease-out;}
+@media (prefers-reduced-motion:reduce){
+  .photo-main, .photo-stage.big .photo-main{animation:none;}
+  .photo-stage.up ~ #deal-body{animation:none;}
+}
 .fix-log-box{background:rgba(255,213,74,.06); border:1px solid rgba(255,213,74,.25); border-radius:10px; padding:8px 10px; margin:0 0 8px;}
 .fix-log-title{font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:#c8b06a; margin-bottom:4px;}
 .fix-line{font-size:14px; margin:2px 0;}
@@ -75,10 +107,6 @@ button{font-family:inherit;}
   border:1px solid #6b5320; border-radius:12px; padding:10px 14px; font-size:14px; max-width:92vw;
   box-shadow:0 8px 30px rgba(0,0,0,.5); transition:transform .25s ease; z-index:9999;}
 #toast.show{transform:translate(-50%,0);}
-.photo-main{width:100%; max-width:560px; padding:14px 20px; font-size:18px; font-weight:800;
-  background:linear-gradient(180deg,#4f9cf9,#2f7fe0); color:#fff; border:none;
-  box-shadow:0 6px 20px rgba(79,156,249,.35);}
-.photo-main:active{transform:translateY(1px);}
 .prof-row{display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;}
 .prof-av{width:36px; height:36px; border-radius:50%; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
 .prof-name{min-width:70px; font-weight:600;}
@@ -289,11 +317,13 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 <main>
   <!-- РАЗДАЧА -->
   <section id="view-deal">
-    <div class="photo-cta">
-      <button class="btn photo-main" id="btn-photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg>Сфотографировать стол</button>
+    <div class="photo-stage big" id="photo-stage">
+      <button class="btn photo-main" id="btn-photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub">Наведи на расклады — снимок сам, как только увижу карты</span></button>
+      <button class="btn small photo-manual" id="btn-photo-manual">или ввести карты вручную</button>
     </div>
     <div id="fix-log"></div>
 
+    <div id="deal-body">
     <div id="deal-input">
     <div class="lines" id="lines">
       <div class="line-block" data-line="top">
@@ -336,6 +366,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <button class="btn" id="btn-manual">Ввести очки вручную</button>
       <input type="file" id="file-photo" accept="image/*" capture="environment" class="hidden">
     </div>
+    </div><!-- /deal-body -->
   </section>
 
   <!-- СЕРИЯ -->
@@ -1375,7 +1406,17 @@ function renderAllHands(){
   }
 }
 
+function updatePhotoStage(){
+  const stage = $('photo-stage'), body = $('deal-body');
+  if (!stage || !body) return;
+  const anyCards = state.cur.hands.some(h => h.top.length + h.mid.length + h.bot.length > 0);
+  const up = anyCards || dealMode === 'input';
+  stage.classList.toggle('up', up);
+  stage.classList.toggle('big', !up);
+}
+
 function renderDeal(){
+  updatePhotoStage();
   const allView = dealMode === 'all';
   $('deal-input').classList.toggle('hidden', allView);
   $('deal-all').classList.toggle('hidden', !allView);
@@ -2784,6 +2825,7 @@ function switchView(v){
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
 $('btn-manual-mode').onclick = () => { dealMode = dealMode === 'all' ? 'input' : 'all'; renderDeal(); };
+$('btn-photo-manual').onclick = () => { dealMode = 'input'; renderDeal(); };
 
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
