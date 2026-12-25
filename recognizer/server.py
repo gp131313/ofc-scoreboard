@@ -2,8 +2,10 @@
 """OFC Scoreboard recognizer: фото стола -> JSON с раскладами игроков.
 
 HTTP-сервис (127.0.0.1:8101), вызывается из приложения через nginx /api/recognize.
-Пайплайн: gemini-3.1-pro-preview находит 4 области раскладов (bbox в процентах),
-затем по каждому кропу та же модель читает 13 карт (3/5/5).
+Пайплайн: gemini-3.6-flash читает всё фото одним запросом (все расклады и все карты
+с координатами, P_WHOLE), линии 3/5/5 восстанавливает cards_to_lines. ~5 с, ~0.2 ₽.
+Фолбэк (если быстрый путь не дал 13 карт): gemini-3.1-pro-preview — bbox раскладов
++ кроп на каждого (P_BBOX/P_CARDS).
 Картинки режутся PIL'ом; внешний запрос — только к RouterAI (OpenAI-совместимый chat/completions).
 """
 import base64
@@ -27,7 +29,8 @@ from PIL import Image
 ENV_PATH = os.path.expanduser('~/.hermes/.env')
 KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
-MODEL = 'google/gemini-3.1-pro-preview'
+MODEL = 'google/gemini-3.6-flash'                 # быстрая: всё фото одним запросом (~5 с)
+MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
 MAX_BODY = 16 * 1024 * 1024
 LOG_PATH = os.path.expanduser('~/.hermes/state/ofc-recognize.log')
 ASK_SEM = threading.Semaphore(4)   # одновременно к RouterAI — не больше 4 запросов
@@ -66,6 +69,15 @@ P_CARDS = """На кропе — 13 карт одного игрока в кит
 Если карту не видно/не читается — "c":"??"."""
 
 SUIT_SYMBOLS = {'♠': 's', '♥': 'h', '♦': 'd', '♣': 'c'}
+
+# Всё фото одним запросом: модель сразу отдаёт расклады и карты с координатами.
+# Линии 3/5/5 восстанавливает cards_to_lines (просить линии напрямую ненадёжно).
+P_WHOLE = """Фото стола для китайского покера (OFC). На фото 1–8 раскладов (обычно один), у каждого 13 карт в три линии (верх 3, средняя 5, нижняя 5).
+Для каждого расклада: укажи позицию (top|bottom|left|right), bbox всех карт расклада и перечисли все 13 карт с координатами центра карты в тысячных долях фото (x — слева направо 0..1000, y — сверху вниз 0..1000).
+Лишние предметы (фишки, колоды, руки, стаканы) игнорируй.
+Ответь ТОЛЬКО JSON:
+{"players":[{"position":"bottom","bbox":[x0,y0,x1,y1],"cards":[{"c":"Ah","x":120,"y":340}, ...]}]}
+Обозначение карт: ранг 2..9,T,J,Q,K,A + масть s/h/d/c (пример "Th"). Ровно 13 карт на игрока."""
 
 
 def api_key():
@@ -156,8 +168,8 @@ def cards_to_lines(cards):
     }
 
 
-def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0):
-    body = {'model': MODEL, 'max_tokens': max_tokens, 'temperature': temperature,
+def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None):
+    body = {'model': model or MODEL, 'max_tokens': max_tokens, 'temperature': temperature,
             'messages': [{'role': 'user', 'content': content_blocks}]}
     payload = json.dumps(body).encode()
     d = None
@@ -186,10 +198,29 @@ def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0):
 
 
 def parse_json(txt):
+    """Разбор JSON из ответа модели. Терпимый: flash-lite/3.6 иногда роняют кавычку
+    в ключе ("x":314,y":236) или оборачивают в ```json — тогда достаём карты регуляркой."""
     m = re.search(r'\{.*\}', txt, re.S)
     if not m:
         raise ValueError('в ответе модели нет JSON')
-    return json.loads(m.group(0))
+    s = re.sub(r'```(?:json)?', '', m.group(0)).strip()
+    try:
+        return json.loads(s)
+    except Exception:
+        pass
+    cards = re.findall(r'"c"\s*:\s*"([^"]{2,3})"\s*,\s*"?x"?\s*:\s*(\d+(?:\.\d+)?)\s*,\s*"?y"?\s*:\s*(\d+(?:\.\d+)?)', txt)
+    if not cards:
+        raise ValueError('в ответе модели битый JSON')
+    pos = re.search(r'"position"\s*:\s*"(\w+)"', txt)
+    bb = re.search(r'"bbox"\s*:\s*\[([^\]]+)\]', txt)
+    bbox = None
+    if bb:
+        try:
+            bbox = [float(v) for v in bb.group(1).split(',')]
+        except Exception:
+            bbox = None
+    return {'players': [{'position': pos.group(1) if pos else 'bottom', 'bbox': bbox,
+                         'cards': [{'c': c, 'x': float(x), 'y': float(y)} for c, x, y in cards]}]}
 
 
 def img_block(im, max_side=1400):
@@ -201,6 +232,78 @@ def img_block(im, max_side=1400):
             'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()}}
 
 
+def _bbox_pct(vals, model_w=None, model_h=None):
+    """bbox модели (доли / проценты / тысячные / пиксели) -> [x0,y0,x1,y1] в процентах 0..100."""
+    try:
+        vals = [float(v) for v in vals]
+    except Exception:
+        return []
+    if len(vals) != 4:
+        return []
+    mx, my = max(vals[0], vals[2]), max(vals[1], vals[3])
+    if mx <= 1.0 and my <= 1.0:
+        vals = [v * 100.0 for v in vals]
+    elif mx <= 100.0 and my <= 100.0:
+        pass
+    elif mx <= 1000.0 and my <= 1000.0:
+        vals = [v / 10.0 for v in vals]
+    elif model_w and model_h:
+        vals = [vals[0] * 100.0 / model_w, vals[1] * 100.0 / model_h,
+                vals[2] * 100.0 / model_w, vals[3] * 100.0 / model_h]
+    else:
+        return []
+    vals = [max(0.0, min(100.0, v)) for v in vals]
+    return [round(v, 1) for v in vals]
+
+
+def _issues(pls, deck_limit):
+    """Индексы раскладов с '??' или с дублем карты сверх лимита колод."""
+    copies, bad = {}, set()
+    for i, pl in enumerate(pls):
+        for c in pl['top'] + pl['mid'] + pl['bot']:
+            if c == '??':
+                bad.add(i)
+                continue
+            copies.setdefault(c, []).append(i)
+    for owners in copies.values():
+        if len(owners) > deck_limit:
+            bad.update(owners)
+    return bad
+
+
+def _whole_players(im, temperature=0):
+    """Один запрос: все расклады и все карты с координатами (P_WHOLE)."""
+    txt, c = ask([{'type': 'text', 'text': P_WHOLE}, img_block(im, 1200)],
+                 max_tokens=8000, temperature=temperature)
+    obj = parse_json(txt)
+    players = obj.get('players') if isinstance(obj, dict) else None
+    out = []
+    for p in (players or [])[:MAX_SEATS]:
+        if not isinstance(p, dict):
+            continue
+        pos = p.get('position') or '?'
+        cards = []
+        for it in (p.get('cards') or []):
+            if not isinstance(it, dict):
+                continue
+            try:
+                x, y = float(it.get('x')), float(it.get('y'))
+            except Exception:
+                continue
+            card = norm_card(it.get('c'))
+            if card == '??':
+                continue
+            cards.append((card, x, y))
+        lines = None
+        if len(cards) == 13:
+            try:
+                lines = cards_to_lines(cards)
+            except Exception:
+                lines = None
+        out.append({'position': pos, 'lines': lines, 'bbox': _bbox_pct(p.get('bbox') or [])})
+    return out, c
+
+
 def recognize(raw_jpeg):
     t0 = time.time()
     im = Image.open(io.BytesIO(raw_jpeg)).convert('RGB')
@@ -210,11 +313,49 @@ def recognize(raw_jpeg):
         im = ImageOps.exif_transpose(im)
     except Exception:
         pass
+    cost = 0.0
+    warnings = []
+
+    # 1) Быстрый путь: всё фото одним запросом (обычно ~5 с и ~0.2 ₽ вместо 45–60 с и 4 ₽).
+    #    Вторая попытка — с temperature 0.35: чтение недетерминировано.
+    for attempt in range(2):
+        try:
+            pls, c = _whole_players(im, temperature=(0 if attempt == 0 else 0.35))
+        except Exception as e:
+            log_event({'event': 'whole_error', 'attempt': attempt + 1,
+                       'error': '%s: %s' % (type(e).__name__, e)})
+            warnings.append('быстрый путь, попытка %d: %s' % (attempt + 1, e))
+            continue
+        cost += c
+        if not pls:
+            warnings.append('быстрый путь: расклады не найдены')
+            continue
+        result = [{'position': p['position'], 'top': p['lines']['top'], 'mid': p['lines']['mid'],
+                   'bot': p['lines']['bot'], 'bbox': p['bbox']}
+                  for p in pls if p['lines']]
+        if len(result) != len(pls):
+            warnings.append('быстрый путь: не у всех раскладов 13 карт')
+            continue
+        deck_limit = 2 if len(result) > 4 else 1
+        if not _issues(result, deck_limit):
+            return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'whole',
+                    'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+
+    # 2) Фолбэк: bbox всех раскладов + кроп на каждого (pro-модель) — медленно, но проверено.
+    result, c2, w2 = _recognize_crops(im)
+    cost += c2
+    warnings += w2
+    return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'crops',
+            'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+
+
+def _recognize_crops(im):
+    """Старый путь: bbox всех раскладов (pro) + кроп на каждого + ретраи дублей."""
     W, H = im.size
     cost = 0.0
     warnings = []
 
-    txt, c = ask([{'type': 'text', 'text': P_BBOX}, img_block(im, 1200)])
+    txt, c = ask([{'type': 'text', 'text': P_BBOX}, img_block(im, 1200)], model=MODEL_PRO)
     cost += c
     boxes = parse_json(txt)
     players = boxes.get('players') or []
@@ -234,18 +375,11 @@ def recognize(raw_jpeg):
         if len(b) != 4:
             warnings.append('нет bbox у ' + str(pos))
             continue
-        vals = [float(v) for v in b]
-        mx, my = max(vals[0], vals[2]), max(vals[1], vals[3])
-        if mx <= 1.0 and my <= 1.0:
-            vals = [vals[0] * 100.0, vals[1] * 100.0, vals[2] * 100.0, vals[3] * 100.0]
-        elif mx <= 100.0 and my <= 100.0:
-            pass                                      # проценты
-        elif mx <= 1000.0 and my <= 1000.0:
-            vals = [v / 10.0 for v in vals]           # тысячные 0..1000
-        else:
-            vals = [vals[0] * 100.0 / model_w, vals[1] * 100.0 / model_h,
-                    vals[2] * 100.0 / model_w, vals[3] * 100.0 / model_h]
-        x0, y0, x1, y1 = [max(0.0, min(100.0, v)) / 100.0 for v in vals]
+        vals = _bbox_pct(b, model_w, model_h)
+        if not vals:
+            warnings.append('плохой bbox у ' + str(pos))
+            continue
+        x0, y0, x1, y1 = [v / 100.0 for v in vals]
         if x1 <= x0 or y1 <= y0:
             warnings.append('плохой bbox у ' + str(pos))
             continue
@@ -257,7 +391,7 @@ def recognize(raw_jpeg):
     def read_one(job):
         pos, vals, box = job
         crop = im.crop(box)
-        ct, c2 = ask([{'type': 'text', 'text': P_CARDS}, img_block(crop, 1400)])
+        ct, c2 = ask([{'type': 'text', 'text': P_CARDS}, img_block(crop, 1400)], model=MODEL_PRO)
         warn = None
         try:
             lines = cards_to_lines(parse_cards_xy(ct))
@@ -287,21 +421,7 @@ def recognize(raw_jpeg):
     # сверх этого лимита (включая внутри одной руки) требует повторного чтения.
     deck_limit = 2 if len(result) > 4 else 1
 
-    # ретрай для игроков с '??' или превышением лимита копий
-    def issues(pls):
-        copies, bad = {}, set()
-        for i, pl in enumerate(pls):
-            for c in pl['top'] + pl['mid'] + pl['bot']:
-                if c == '??':
-                    bad.add(i)
-                    continue
-                copies.setdefault(c, []).append(i)
-        for owners in copies.values():
-            if len(owners) > deck_limit:
-                bad.update(owners)
-        return bad
-
-    bad = issues(result)
+    bad = _issues(result, deck_limit)
     if bad:
         def retry_one(i):
             ent = result[i]
@@ -317,7 +437,8 @@ def recognize(raw_jpeg):
                              for c in pl['top'] + pl['mid'] + pl['bot'] if c != '??'})
             hint = P_CARDS + '\nУ других игроков уже есть карты: ' + ', '.join(others) + \
                 ' — этих карт в данной руке быть не может.'
-            ct, c2 = ask([{'type': 'text', 'text': hint}, img_block(crop, 1400)], temperature=0.35)
+            ct, c2 = ask([{'type': 'text', 'text': hint}, img_block(crop, 1400)],
+                         temperature=0.35, model=MODEL_PRO)
             try:
                 cand = cards_to_lines(parse_cards_xy(ct))
             except Exception:
@@ -332,7 +453,7 @@ def recognize(raw_jpeg):
                 continue
             trial = [dict(x) for x in result]
             trial[i].update(cand)
-            if len(issues(trial)) < len(issues(result)):
+            if len(_issues(trial, deck_limit)) < len(_issues(result, deck_limit)):
                 result[i].update(cand)
 
     # проверки: дубли сверх доступных колод и '??'
@@ -349,9 +470,7 @@ def recognize(raw_jpeg):
             positions = ', '.join(result[i]['position'] for i in owners)
             warnings.append('дубль карты %s сверх лимита %d: %s' % (card, deck_limit, positions))
 
-    return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)),
-            'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
-
+    return result, cost, warnings
 
 
 def _hand_sig(h):
@@ -645,6 +764,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
             return
         log_event({'event': 'recognize', 'ip': self.client_address[0], 'bytes': len(raw),
+                   'path': res.get('path'),
                    'players': len(res.get('players') or []),
                    'positions': [p.get('position') for p in (res.get('players') or [])],
                    'warnings': res.get('warnings') or [],
