@@ -2759,9 +2759,10 @@ function camAnalyze(v){
     if (y < H - 1){ edge += Math.abs(lum[p] - lum[p + W]); cntE++; }
   }
   edge = cntE ? edge / cntE : 0;
-  // белые пятна: связные области, плотные и не во весь кадр (карта или ряд карт)
+  // белые пятна: связные области, плотные, карточной формы и с рисунком внутри
   const seen = new Uint8Array(n);
   const stack = [];
+  const boxes = [];
   let blobs = 0;
   for (let p0 = 0; p0 < n; p0++){
     if (!mask[p0] || seen[p0]) continue;
@@ -2780,21 +2781,75 @@ function camAnalyze(v){
       if (y > 0 && mask[p - W] && !seen[p - W]){ seen[p - W] = 1; stack.push(p - W); }
       if (y < H - 1 && mask[p + W] && !seen[p + W]){ seen[p + W] = 1; stack.push(p + W); }
     }
-    if (area < 40 || area > n * 0.35) continue;
+    if (area < 60 || area > n * 0.35) continue;
     const bw = maxx - minx + 1, bh = maxy - miny + 1;
     const fill = area / (bw * bh);
-    const ar = Math.max(bw / bh, bh / bw);
-    if (fill > 0.5 && ar < 6) blobs++;
+    const ar = bw / bh;
+    if (fill < 0.45 || ar > 3.4 || ar < 0.4) continue;   // пропорции карты/ряда карт, а не полоса/стена
+    // рисунок внутри карты: «дырки» контура (масть, ранг) — области не-белого,
+    // замкнутые внутри блоба. Однородный лист бумаги, тарелка, стена дырок не дают,
+    // а тёмные углы bbox у круглых предметов не считаются (заливка от края bbox).
+    let holes = 0;
+    const fillMap = new Uint8Array(bw * bh);
+    {
+      const q = [];
+      const see = (x, y) => {
+        if (x < minx || x > maxx || y < miny || y > maxy) return;
+        const idx = (y - miny) * bw + (x - minx);
+        if (fillMap[idx]) return;
+        const p = y * W + x;
+        if (mask[p]) return;
+        fillMap[idx] = 1; q.push(p);
+      };
+      for (let x = minx; x <= maxx; x++){ see(x, miny); see(x, maxy); }
+      for (let y = miny; y <= maxy; y++){ see(minx, y); see(maxx, y); }
+      while (q.length){
+        const p = q.pop(); const x = p % W, y = (p - x) / W;
+        see(x - 1, y); see(x + 1, y); see(x, y - 1); see(x, y + 1);
+      }
+      for (let y = miny; y <= maxy; y++) for (let x = minx; x <= maxx; x++){
+        if (mask[y * W + x]) continue;
+        if (!fillMap[(y - miny) * bw + (x - minx)]) holes++;
+      }
+    }
+    const holeFrac = holes / area;
+    if (holeFrac < 0.02 || holeFrac > 0.6) continue;
+    // крупная дырка = масть/ранг карты; у листа с надписями дырки — мелкие буквы
+    {
+      const vis = new Uint8Array(bw * bh);
+      const hq = [];
+      let maxHole = 0;
+      for (let y = miny; y <= maxy; y++) for (let x = minx; x <= maxx; x++){
+        const idx0 = (y - miny) * bw + (x - minx);
+        if (mask[y * W + x] || vis[idx0]) continue;
+        if (fillMap[idx0]) continue;              // это внешний фон, не дырка
+        hq.length = 0; hq.push(idx0); vis[idx0] = 1;
+        let cnt = 0;
+        while (hq.length){
+          const c2 = hq.pop(); cnt++;
+          const cxx = c2 % bw, cyy = (c2 - cxx) / bw;
+          const gx = minx + cxx, gy = miny + cyy;
+          if (gx > minx){ const k = c2 - 1; if (!vis[k] && !mask[gy * W + gx - 1] && !fillMap[k]){ vis[k] = 1; hq.push(k); } }
+          if (gx < maxx){ const k = c2 + 1; if (!vis[k] && !mask[gy * W + gx + 1] && !fillMap[k]){ vis[k] = 1; hq.push(k); } }
+          if (gy > miny){ const k = c2 - bw; if (!vis[k] && !mask[(gy - 1) * W + gx] && !fillMap[k]){ vis[k] = 1; hq.push(k); } }
+          if (gy < maxy){ const k = c2 + bw; if (!vis[k] && !mask[(gy + 1) * W + gx] && !fillMap[k]){ vis[k] = 1; hq.push(k); } }
+        }
+        if (cnt > maxHole) maxHole = cnt;
+      }
+      if (maxHole < area * 0.005) continue;
+    }
+    blobs++;
+    boxes.push({ x: minx, y: miny, w: bw, h: bh });
   }
-  return { blobs: blobs, whiteFrac: white / n, edge: edge, over: over / n, lum: lum };
+  return { blobs: blobs, boxes: boxes, whiteFrac: white / n, edge: edge, over: over / n, lum: lum };
 }
-var camScanTimer = null, camScanPrev = null, camScanStreak = 0, camScanStart = 0, camShotBusy = false;
+var camScanTimer = null, camScanPrev = null, camScanBoxes = null, camScanStreak = 0, camScanStart = 0, camShotBusy = false;
 function stopCamScan(){
   if (camScanTimer){ clearInterval(camScanTimer); camScanTimer = null; }
 }
 function startCamScan(v, onShot){
   stopCamScan();
-  camScanPrev = null; camScanStreak = 0; camScanStart = Date.now(); camShotBusy = false;
+  camScanPrev = null; camScanBoxes = null; camScanStreak = 0; camScanStart = Date.now(); camShotBusy = false;
   camScanTimer = setInterval(() => {
     if (!v || !v.isConnected){ stopCamScan(); return; }
     if (camShotBusy || !v.videoWidth) return;
@@ -2809,10 +2864,26 @@ function startCamScan(v, onShot){
     camScanPrev = a.lum;
     const hasWhite = a.blobs >= 1 && a.whiteFrac >= 0.03 && a.whiteFrac <= 0.75;
     const sharp = a.edge >= 1;
-    const steady = moving < 12;
+    const steady = moving < 8;
     const warm = Date.now() - camScanStart > 900;
     const glare = a.over > 0.03;              // блик выбивает рисунок карты — ждём, пока сменят угол
-    camScanStreak = (hasWhite && sharp && steady && warm && !glare) ? camScanStreak + 1 : 0;
+    // карты стоят на месте: пятна между кадрами почти не сдвигаются (камера «водила» — сдвиг есть)
+    let fixed = false;
+    if (camScanBoxes && camScanBoxes.length && a.boxes.length && moving < 25){
+      let match = 0;
+      for (const b of a.boxes){
+        for (const q of camScanBoxes){
+          const dx = Math.abs((b.x + b.w / 2) - (q.x + q.w / 2));
+          const dy = Math.abs((b.y + b.h / 2) - (q.y + q.h / 2));
+          const dw = Math.abs(b.w - q.w) / Math.max(b.w, q.w);
+          const dh = Math.abs(b.h - q.h) / Math.max(b.h, q.h);
+          if (dx < 6 && dy < 6 && dw < 0.25 && dh < 0.25){ match++; break; }
+        }
+      }
+      fixed = match >= Math.max(1, Math.ceil(a.boxes.length * 0.6));
+    }
+    camScanBoxes = a.boxes;
+    camScanStreak = (hasWhite && sharp && steady && warm && !glare && fixed) ? camScanStreak + 1 : 0;
     const st = document.getElementById('cam-state');
     const fr = document.getElementById('cam-frame');
     if (st){
