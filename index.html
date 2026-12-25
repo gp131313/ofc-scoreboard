@@ -25,17 +25,39 @@ body{min-height:100vh; padding-bottom:env(safe-area-inset-bottom);}
 .top{position:sticky; top:0; z-index:46; background:rgba(16,20,28,.96); border-bottom:1px solid var(--line);
   padding:8px 12px; backdrop-filter:blur(6px); display:flex; align-items:center; gap:8px;}
 .top h1{font-size:16px; margin:0; letter-spacing:.4px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-.menu-wrap{position:relative; margin-left:auto; flex:0 0 auto;}
-.menu-btn{white-space:nowrap;}
-.menu-btn .caret{opacity:.7; font-size:11px; margin-left:4px;}
-.tabs{display:none; position:absolute; right:0; top:calc(100% + 6px); z-index:60; min-width:220px;
-  flex-direction:column; gap:3px; padding:6px; border-radius:14px; background:var(--panel);
-  border:1px solid var(--line); box-shadow:0 16px 36px rgba(0,0,0,.6);}
-.tabs.open{display:flex;}
-.tab{width:100%; padding:12px 14px; border:none; border-radius:10px; background:transparent; color:var(--txt);
-  font-size:15px; font-weight:600; cursor:pointer; text-align:left; white-space:nowrap;}
-.tab:active{filter:brightness(1.25);}
-.tab.on{background:var(--panel2); color:var(--txt); box-shadow:inset 3px 0 0 var(--accent);}
+.menu-wrap{flex:0 0 auto;}
+#menu-btn{white-space:nowrap; background:linear-gradient(135deg,#4dabf7,#b197fc); border:none; color:#08111e;
+  font-size:15px; font-weight:800; padding:10px 14px; border-radius:14px; letter-spacing:.2px;
+  box-shadow:0 5px 16px rgba(77,171,247,.35); transition:transform .14s ease, box-shadow .25s ease;
+  animation:menuGlow 3.2s ease-in-out infinite;}
+#menu-btn:active{transform:scale(.95); box-shadow:0 3px 10px rgba(77,171,247,.3);}
+#menu-btn .caret{opacity:.75; font-size:11px; margin-left:5px; display:inline-block; transition:transform .2s ease;}
+#menu-btn[aria-expanded="true"] .caret{transform:rotate(180deg);}
+@keyframes menuGlow{0%,100%{box-shadow:0 5px 16px rgba(77,171,247,.32);} 50%{box-shadow:0 7px 24px rgba(177,151,252,.55);}}
+.tabs{display:none; position:fixed; inset:0; z-index:80; align-items:center; justify-content:center; padding:20px;
+  background:rgba(5,8,13,.68); backdrop-filter:blur(4px);}
+.tabs.open{display:flex; animation:menuFade .18s ease-out;}
+.menu-sheet{width:min(360px,92vw); max-height:86vh; overflow:auto; display:flex; flex-direction:column; gap:7px;
+  padding:14px; border-radius:24px; background:linear-gradient(165deg,#1a2130,#10141d 65%);
+  border:1px solid rgba(255,255,255,.12); box-shadow:0 26px 64px rgba(0,0,0,.66);
+  animation:sheetPop .26s cubic-bezier(.2,.9,.3,1.06);}
+.menu-head{display:flex; align-items:center; justify-content:space-between; padding:2px 0 4px 15px;}
+.menu-title{font-size:12px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:#9aa6b8;}
+.menu-close{width:44px; height:44px; border-radius:50%; border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.05); color:#c8d2e0; font-size:16px; line-height:1; cursor:pointer;}
+.menu-close:active{filter:brightness(1.4);}
+.tab{width:100%; display:flex; align-items:center; gap:11px; padding:14px 15px; border-radius:15px;
+  border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.035); color:var(--txt); cursor:pointer;
+  font-size:19px; font-weight:700; text-align:left; white-space:nowrap;
+  animation:tabRise .34s cubic-bezier(.2,.9,.3,1.05) both; animation-delay:calc(var(--i,0) * 45ms);}
+.tab:active{filter:brightness(1.3);}
+.tab.on{background:linear-gradient(135deg,rgba(77,171,247,.3),rgba(177,151,252,.22));
+  border-color:rgba(77,171,247,.55); color:#fff; box-shadow:0 4px 18px rgba(77,171,247,.25);}
+.dot{width:11px; height:11px; border-radius:50%; flex:0 0 auto; box-shadow:0 0 10px currentColor;}
+@keyframes menuFade{from{opacity:0;} to{opacity:1;}}
+@keyframes sheetPop{from{opacity:0; transform:scale(.9) translateY(10px);} to{opacity:1; transform:none;}}
+@keyframes tabRise{from{opacity:0; transform:translateY(10px);} to{opacity:1; transform:none;}}
+@media (prefers-reduced-motion:reduce){ #menu-btn{animation:none;} .tabs.open,.menu-sheet,.tab{animation:none;} }
 main{padding:12px; max-width:1200px; margin:0 auto;}
 .hidden{display:none !important;}
 .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
@@ -317,6 +339,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .rl-tag{display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; font-weight:700;
   background:var(--panel2); border:1px solid var(--line); color:var(--txt); margin-right:4px;}
 @media (max-width:760px){
+  .t-rest{display:none;}
   .deck{gap:3px;}
   .card{width:40px; height:56px;}
   .cam-shot-ghost{font-size:12.5px; padding:10px 12px; line-height:1.25;}
@@ -330,20 +353,25 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 <body>
 
 <header class="top">
-  <h1 id="app-title">OFC — ведение серии</h1>
+  <h1 id="app-title">OFC<span class="t-rest"> — ведение серии</span></h1>
+  <button class="btn small" id="who-btn" style="margin-left:auto">Войти</button>
   <div class="menu-wrap">
     <button class="btn small menu-btn" id="menu-btn" aria-haspopup="true" aria-expanded="false"><span id="menu-cur">Раздача</span><span class="caret">▾</span></button>
-    <div class="tabs" id="tabs-menu">
-      <button class="tab on" data-view="deal">Раздача</button>
-      <button class="tab" data-view="series">Серия</button>
-      <button class="tab" data-view="players">Игроки</button>
-      <button class="tab" data-view="stats">Статистика</button>
-      <button class="tab" data-view="rules">Правила</button>
-      <button class="tab" data-view="connect">Подключить</button>
-    </div>
   </div>
-  <button class="btn small" id="who-btn">Войти</button>
 </header>
+
+<div class="tabs" id="tabs-menu" role="dialog" aria-label="Разделы">
+  <div class="menu-sheet">
+    <div class="menu-head"><span class="menu-title">Разделы</span><button class="menu-close" id="menu-close" aria-label="Закрыть">✕</button></div>
+    <button class="tab on" data-view="deal" style="--i:0"><i class="dot" style="background:#4dabf7"></i>Раздача</button>
+    <button class="tab" data-view="series" style="--i:1"><i class="dot" style="background:#ffd43b"></i>Серия</button>
+    <button class="tab" data-view="players" style="--i:2"><i class="dot" style="background:#69db7c"></i>Игроки</button>
+    <button class="tab" data-view="stats" style="--i:3"><i class="dot" style="background:#da77f2"></i>Статистика</button>
+    <button class="tab" data-view="rules" style="--i:4"><i class="dot" style="background:#ff8787"></i>Правила</button>
+    <button class="tab" data-view="connect" style="--i:5"><i class="dot" style="background:#63e6be"></i>Подключить</button>
+  </div>
+</div>
+
 
 <main>
   <!-- РАЗДАЧА -->
@@ -3084,6 +3112,7 @@ function closeMenu(){
   if (m) m.classList.remove('open');
   if (b) b.setAttribute('aria-expanded', 'false');
 }
+$('menu-close').onclick = closeMenu;
 $('menu-btn').onclick = (e) => {
   e.stopPropagation();
   const m = $('tabs-menu');
@@ -3094,7 +3123,9 @@ $('menu-btn').onclick = (e) => {
 document.addEventListener('pointerdown', (e) => {
   const m = $('tabs-menu');
   if (!m || !m.classList.contains('open')) return;
-  if (m.contains(e.target) || (e.target.closest && e.target.closest('#menu-btn'))) return;
+  const sheet = m.querySelector('.menu-sheet');
+  if (sheet && sheet.contains(e.target)) return;
+  if (e.target.closest && e.target.closest('#menu-btn')) return;
   closeMenu();
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
