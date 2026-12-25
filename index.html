@@ -2566,6 +2566,99 @@ function grabFrame(v){
   });
 }
 
+/* ImageCapture.takePhoto() отдаёт полноценный снимок сенсора; кадр из video-потока
+   уже сжат и мылится, а для карт важна детализация. Если API нет или он молчит —
+   возвращаем null, и вызывающий код берёт кадр из потока (grabFrame). */
+var icBroken = false;   // takePhoto не работает или молчит — больше не пробуем, берём кадр из потока
+function grabStill(v, track){
+  return new Promise(resolve => {
+    if (icBroken || !window.ImageCapture || !track || track.readyState !== 'live'){ resolve(null); return; }
+    let done = false;
+    const fin = b => {
+      if (done) return;
+      done = true; clearTimeout(to);
+      if (!b) icBroken = true;
+      resolve(b || null);
+    };
+    const to = setTimeout(() => fin(null), 1200);
+    try{
+      new ImageCapture(track).takePhoto()
+        .then(b => fin(b || null))
+        .catch(() => fin(null));
+    }catch(e){ clearTimeout(to); icBroken = true; resolve(null); }
+  });
+}
+
+/* Качество кадра: резкость (средний перепад яркости) и пересвет (доля выбитых пикселей).
+   Блик стирает рисунок карты, поэтому за пересвет — штраф. */
+function lumStats(ctx, w, h){
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const n = w * h;
+  const lum = new Uint8Array(n);
+  let over = 0;
+  for (let p = 0, i = 0; p < n; p++, i += 4){
+    const y = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+    lum[p] = y;
+    if (y > 248) over++;
+  }
+  let edge = 0, cnt = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const p = y * w + x;
+    if (x < w - 1){ edge += Math.abs(lum[p] - lum[p + 1]); cnt++; }
+    if (y < h - 1){ edge += Math.abs(lum[p] - lum[p + w]); cnt++; }
+  }
+  edge = cnt ? edge / cnt : 0;
+  const overFrac = over / n;
+  return { score: edge / (1 + 60 * overFrac), edge: edge, over: overFrac };
+}
+
+var shotMeasureCv = null;
+function loadImgBlob(blob){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
+}
+
+/* Серия из трёх кадров подряд: в модель уходит один — самый резкий и без блика.
+   Промежуточные кадры не кодируются в JPEG (только метрики на уменьшенной копии),
+   поэтому серия стоит ~0.3–0.5 с и ничего не добавляет к запросу к модели. */
+async function captureBest(v, stream){
+  const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+  const shots = [];
+  if (!shotMeasureCv) shotMeasureCv = document.createElement('canvas');
+  for (let i = 0; i < 3; i++){
+    if (i) await new Promise(r => setTimeout(r, 120));
+    let img = null;
+    const b = await grabStill(v, track);
+    if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
+    const sw = img ? img.naturalWidth : v.videoWidth, sh = img ? img.naturalHeight : v.videoHeight;
+    if (!sw || !sh) continue;
+    const k = Math.min(1, 1600 / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(img || v, 0, 0, w, h);
+    // метрики — на уменьшенной копии: вдвое дешевле по пикселям, для резкости достаточно
+    const mw = Math.max(1, Math.min(640, w)), mh = Math.max(1, Math.round(h * mw / w));
+    shotMeasureCv.width = mw; shotMeasureCv.height = mh;
+    const mctx = shotMeasureCv.getContext('2d', { willReadFrequently: true });
+    mctx.drawImage(cv, 0, 0, mw, mh);
+    const m = lumStats(mctx, mw, mh);
+    shots.push({ cv: cv, score: m.score, edge: m.edge, over: m.over });
+  }
+  if (!shots.length) throw new Error('не удалось снять кадр');
+  shots.sort((a, b) => b.score - a.score);
+  const best = shots[0];
+  window.__lastShot = { n: shots.length, edge: +best.edge.toFixed(2), over: +best.over.toFixed(3) };
+  return await new Promise((resolve, reject) => {
+    best.cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', 0.85);
+  });
+}
+
 /* Поиск карт в кадре (как сканер QR: смотрим поток и ждём, пока в кадре появятся карты).
    Карты на столе — светлые плотные прямоугольники, поэтому ищем белые связные пятна
    правдоподобной формы и требуем, чтобы картинка была резкой и не «плыла». */
@@ -2578,11 +2671,12 @@ function camAnalyze(v){
   const d = ctx.getImageData(0, 0, W, H).data;
   const lum = new Float32Array(n);
   const mask = new Uint8Array(n);
-  let white = 0;
+  let white = 0, over = 0;
   for (let p = 0, i = 0; p < n; p++, i += 4){
     const r = d[i], g = d[i + 1], b = d[i + 2];
     const y = 0.299 * r + 0.587 * g + 0.114 * b;
     lum[p] = y;
+    if (y > 248) over++;
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     if (y > 138 && mn > 118 && (mx - mn) < 90){ mask[p] = 1; white++; }
   }
@@ -2621,7 +2715,7 @@ function camAnalyze(v){
     const ar = Math.max(bw / bh, bh / bw);
     if (fill > 0.5 && ar < 6) blobs++;
   }
-  return { blobs: blobs, whiteFrac: white / n, edge: edge, lum: lum };
+  return { blobs: blobs, whiteFrac: white / n, edge: edge, over: over / n, lum: lum };
 }
 var camScanTimer = null, camScanPrev = null, camScanStreak = 0, camScanStart = 0, camShotBusy = false;
 function stopCamScan(){
@@ -2646,12 +2740,14 @@ function startCamScan(v, onShot){
     const sharp = a.edge >= 1;
     const steady = moving < 12;
     const warm = Date.now() - camScanStart > 900;
-    camScanStreak = (hasWhite && sharp && steady && warm) ? camScanStreak + 1 : 0;
+    const glare = a.over > 0.03;              // блик выбивает рисунок карты — ждём, пока сменят угол
+    camScanStreak = (hasWhite && sharp && steady && warm && !glare) ? camScanStreak + 1 : 0;
     const st = document.getElementById('cam-state');
     const fr = document.getElementById('cam-frame');
     if (st){
-      st.textContent = camScanStreak >= 1 ? 'Вижу карты — снимаю…' :
-        (hasWhite ? 'Держите ровнее…' : 'Ищу карты в кадре…');
+      st.textContent = glare ? 'Блик на картах — смените угол' :
+        (camScanStreak >= 1 ? 'Вижу карты — снимаю…' :
+          (hasWhite ? 'Держите ровнее…' : 'Ищу карты в кадре…'));
     }
     if (fr) fr.classList.toggle('seen', camScanStreak >= 1);
     if (camScanStreak >= 3 && !camShotBusy){
@@ -2686,6 +2782,7 @@ async function openCamera(){
     '<p class="cam-note">Наведите камеру на расклады — снимок произойдёт сам, как только карты окажутся в кадре.<br>Снимок сразу уйдёт в распознавание и не останется в галерее.</p>' +
     '<div class="footer-bar">' +
       '<button class="btn" id="cam-cancel">Отмена</button>' +
+      '<button class="btn" id="cam-torch" style="display:none">Свет</button>' +
       '<button class="btn primary" id="cam-shot" disabled>Снять</button>' +
     '</div>');
   $('cam-cancel').onclick = () => closeModal();
@@ -2694,7 +2791,7 @@ async function openCamera(){
   try{
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 2160 } }
     });
   }catch(err){
     console.warn('getUserMedia', err);
@@ -2706,7 +2803,26 @@ async function openCamera(){
     return;
   }
   camStream = stream;
+  icBroken = false;   // при новом включении камеры снова пробуем takePhoto
   v.srcObject = camStream;
+  // автофокус и фонарик: только если камера их объявляет, иначе молча пропускаем
+  try{
+    const ctrack = camStream.getVideoTracks()[0];
+    const caps = (ctrack && ctrack.getCapabilities) ? ctrack.getCapabilities() : {};
+    if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0){
+      ctrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    }
+    if (caps.torch && $('cam-torch')){
+      const tb = $('cam-torch');
+      tb.style.display = '';
+      let on = false;
+      tb.onclick = () => {
+        on = !on;
+        try{ ctrack.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); }catch(e){}
+        tb.classList.toggle('primary', on);
+      };
+    }
+  }catch(e){}
   try{
     if (!(v.readyState >= 2 && v.videoWidth)){
       await new Promise((res, rej) => {
@@ -2728,7 +2844,7 @@ async function openCamera(){
     stopCamScan();
     let photo;
     try{
-      photo = await grabFrame(v);
+      photo = await captureBest(v, camStream);
     }catch(err){
       camShotBusy = false;
       shot.disabled = false;
