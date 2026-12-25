@@ -22,13 +22,20 @@ html,body{margin:0; padding:0; background:var(--bg); color:var(--txt);
   font-family:"DejaVu Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   -webkit-user-select:none; user-select:none; touch-action:manipulation;}
 body{min-height:100vh; padding-bottom:env(safe-area-inset-bottom);}
-.top{position:sticky; top:0; z-index:10; background:rgba(16,20,28,.96); border-bottom:1px solid var(--line);
-  padding:8px 12px 0; backdrop-filter:blur(6px);}
-.top h1{font-size:18px; margin:0 0 6px; letter-spacing:.4px;}
-.tabs{display:flex; gap:6px;}
-.tab{flex:1; padding:10px 6px; border:none; border-radius:10px 10px 0 0; background:transparent; color:var(--dim);
-  font-size:15px; font-weight:600; cursor:pointer;}
-.tab.on{background:var(--panel); color:var(--txt);}
+.top{position:sticky; top:0; z-index:46; background:rgba(16,20,28,.96); border-bottom:1px solid var(--line);
+  padding:8px 12px; backdrop-filter:blur(6px); display:flex; align-items:center; gap:8px;}
+.top h1{font-size:16px; margin:0; letter-spacing:.4px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.menu-wrap{position:relative; margin-left:auto; flex:0 0 auto;}
+.menu-btn{white-space:nowrap;}
+.menu-btn .caret{opacity:.7; font-size:11px; margin-left:4px;}
+.tabs{display:none; position:absolute; right:0; top:calc(100% + 6px); z-index:60; min-width:220px;
+  flex-direction:column; gap:3px; padding:6px; border-radius:14px; background:var(--panel);
+  border:1px solid var(--line); box-shadow:0 16px 36px rgba(0,0,0,.6);}
+.tabs.open{display:flex;}
+.tab{width:100%; padding:12px 14px; border:none; border-radius:10px; background:transparent; color:var(--txt);
+  font-size:15px; font-weight:600; cursor:pointer; text-align:left; white-space:nowrap;}
+.tab:active{filter:brightness(1.25);}
+.tab.on{background:var(--panel2); color:var(--txt); box-shadow:inset 3px 0 0 var(--accent);}
 main{padding:12px; max-width:1200px; margin:0 auto;}
 .hidden{display:none !important;}
 .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
@@ -310,9 +317,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .rl-tag{display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; font-weight:700;
   background:var(--panel2); border:1px solid var(--line); color:var(--txt); margin-right:4px;}
 @media (max-width:760px){
-  .tab{font-size:12px; padding:10px 2px;}
-  .tabs{flex-wrap:wrap; gap:4px;}
-  .tab{flex:1 1 calc(33.333% - 4px); border-radius:10px;}
   .deck{gap:3px;}
   .card{width:40px; height:56px;}
   .cam-shot-ghost{font-size:12.5px; padding:10px 12px; line-height:1.25;}
@@ -327,15 +331,18 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
 <header class="top">
   <h1 id="app-title">OFC — ведение серии</h1>
-  <div class="tabs">
-    <button class="tab on" data-view="deal">Раздача</button>
-    <button class="tab" data-view="series">Серия</button>
-    <button class="tab" data-view="players">Игроки</button>
-    <button class="tab" data-view="stats">Статистика</button>
-    <button class="tab" data-view="rules">Правила</button>
-    <button class="tab" data-view="connect">Подключить</button>
+  <div class="menu-wrap">
+    <button class="btn small menu-btn" id="menu-btn" aria-haspopup="true" aria-expanded="false"><span id="menu-cur">Раздача</span><span class="caret">▾</span></button>
+    <div class="tabs" id="tabs-menu">
+      <button class="tab on" data-view="deal">Раздача</button>
+      <button class="tab" data-view="series">Серия</button>
+      <button class="tab" data-view="players">Игроки</button>
+      <button class="tab" data-view="stats">Статистика</button>
+      <button class="tab" data-view="rules">Правила</button>
+      <button class="tab" data-view="connect">Подключить</button>
+    </div>
   </div>
-  <button class="btn small" id="who-btn" style="margin-left:auto">Войти</button>
+  <button class="btn small" id="who-btn">Войти</button>
 </header>
 
 <main>
@@ -3053,6 +3060,10 @@ let currentView = 'deal';
 function switchView(v){
   currentView = v;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === v));
+  const curTab = document.querySelector('.tab.on');
+  const curLabel = $('menu-cur');
+  if (curTab && curLabel) curLabel.textContent = curTab.textContent;
+  closeMenu();
   $('view-deal').classList.toggle('hidden', v !== 'deal');
   $('view-series').classList.toggle('hidden', v !== 'series');
   $('view-players').classList.toggle('hidden', v !== 'players');
@@ -3067,6 +3078,26 @@ function switchView(v){
   window.scrollTo({top:0});
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
+/* выпадающее меню вкладок */
+function closeMenu(){
+  const m = $('tabs-menu'), b = $('menu-btn');
+  if (m) m.classList.remove('open');
+  if (b) b.setAttribute('aria-expanded', 'false');
+}
+$('menu-btn').onclick = (e) => {
+  e.stopPropagation();
+  const m = $('tabs-menu');
+  const open = !m.classList.contains('open');
+  m.classList.toggle('open', open);
+  $('menu-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+};
+document.addEventListener('pointerdown', (e) => {
+  const m = $('tabs-menu');
+  if (!m || !m.classList.contains('open')) return;
+  if (m.contains(e.target) || (e.target.closest && e.target.closest('#menu-btn'))) return;
+  closeMenu();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 $('btn-manual-mode').onclick = () => { dealMode = dealMode === 'all' ? 'input' : 'all'; renderDeal(); };
 $('btn-photo-manual').onclick = () => { dealMode = 'input'; renderDeal(); };
 
