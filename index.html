@@ -92,6 +92,20 @@ button{font-family:inherit;}
 .photo-main:active{box-shadow:0 3px 0 #2b2f3a, 0 8px 16px rgba(0,0,0,.4); transform:translateY(6px);}
 .photo-manual{display:block;}
 .photo-stage.up .photo-manual{display:none;}
+/* камера прямо на главном экране: под прозрачной кнопкой видно живой кадр */
+.photo-cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none;
+  z-index:0; pointer-events:none; border-radius:inherit;}
+.photo-stage.live .photo-cam{display:block;}
+.photo-stage.live .photo-main{background:transparent; border-color:rgba(255,255,255,.3); animation:none;
+  box-shadow:0 10px 30px rgba(0,0,0,.45);}
+.photo-stage.live .photo-main::before, .photo-stage.live .photo-main::after{display:none;}
+.photo-stage.live .photo-main > *:not(.photo-cam){position:relative; z-index:1; opacity:.6; transition:opacity .2s;}
+.photo-stage.live .photo-main:active{background:rgba(0,0,0,.22); transform:none; box-shadow:0 6px 18px rgba(0,0,0,.5);}
+.photo-stage.live .photo-main:active > *:not(.photo-cam){opacity:1;}
+.photo-stage.live .photo-main .photo-label{display:none;}
+.photo-stage .photo-main .photo-sub.live-only{display:none;}
+.photo-stage.live .photo-main .photo-sub.sub-grad{display:none;}
+.photo-stage.live .photo-main .photo-sub.live-only{display:block; font-size:clamp(15px, 3vw, 26px);}
 @keyframes dashIn{from{opacity:0; transform:translateY(18px);} to{opacity:1; transform:none;}}
 .photo-stage.big ~ #deal-body{display:none;}
 .photo-stage.up ~ #deal-body{animation:dashIn .45s ease-out;}
@@ -328,7 +342,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <!-- РАЗДАЧА -->
   <section id="view-deal">
     <div class="photo-stage big" id="photo-stage">
-      <button class="btn photo-main" id="btn-photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub">Наведи на расклады — снимок сам, как только увижу карты</span></button>
+      <button class="btn photo-main" id="btn-photo"><video class="photo-cam" id="stage-video" autoplay playsinline muted></video><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub sub-grad">Наведи на расклады — снимок сам, как только увижу карты</span><span class="photo-sub live-only" id="stage-state">Наведите на карты и нажмите, чтобы зафиксировать</span></button>
       <button class="btn small photo-manual" id="btn-photo-manual">или ввести карты вручную</button>
     </div>
     <div id="fix-log"></div>
@@ -1423,6 +1437,7 @@ function updatePhotoStage(){
   const up = anyCards || dealMode === 'input';
   stage.classList.toggle('up', up);
   stage.classList.toggle('big', !up);
+  if (up) stageCamStop(); else stageCamStart();
 }
 
 function renderDeal(){
@@ -1583,7 +1598,7 @@ function renderDeck(){
 
 /* ───────────────────────── модальные окна ───────────────────────── */
 function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
-function closeModal(){ stopCamera(); $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; try{ updateConfirmHint(); }catch(e){} }
+function closeModal(){ stopCamera(); $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
@@ -2735,7 +2750,7 @@ function startCamScan(v, onShot){
   stopCamScan();
   camScanPrev = null; camScanStreak = 0; camScanStart = Date.now(); camShotBusy = false;
   camScanTimer = setInterval(() => {
-    if (!document.getElementById('cam-video')){ stopCamScan(); return; }
+    if (!v || !v.isConnected){ stopCamScan(); return; }
     if (camShotBusy || !v.videoWidth) return;
     let a;
     try{ a = camAnalyze(v); }catch(e){ return; }
@@ -2758,6 +2773,11 @@ function startCamScan(v, onShot){
       st.textContent = glare ? 'Блик на картах — смените угол' :
         (camScanStreak >= 1 ? 'Вижу карты — снимаю…' :
           (hasWhite ? 'Держите ровнее…' : 'Ищу карты в кадре…'));
+    }
+    const ss = document.getElementById('stage-state');
+    if (ss){
+      ss.textContent = glare ? 'Блик на картах — смените угол' :
+        (camScanStreak >= 1 ? 'Вижу карты — снимаю…' : 'Наведите на карты и нажмите, чтобы зафиксировать');
     }
     if (fr) fr.classList.toggle('seen', camScanStreak >= 1);
     if (camScanStreak >= 3 && !camShotBusy){
@@ -2869,6 +2889,94 @@ async function openCamera(){
   shot.onclick = takeShot;
   startCamScan(v, takeShot);
 }
+
+/* Камера прямо на главном экране: под прозрачной кнопкой «Сфотографировать стол»
+   видно живую картинку, снимок — по нажатию или сам, когда в кадре карты. */
+var stageStream = null, stageBusy = false, stageStarting = false;
+
+function stageCamStop(){
+  stopCamScan();
+  if (stageStream){
+    stageStream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
+    stageStream = null;
+  }
+  stageBusy = false;
+  const st = $('photo-stage');
+  if (st) st.classList.remove('live');
+  const v = $('stage-video');
+  if (v) v.srcObject = null;
+  const ss = $('stage-state');
+  if (ss) ss.textContent = 'Наведите на карты и нажмите, чтобы зафиксировать';
+}
+
+async function stageCamStart(){
+  if (stageStream || stageStarting || !camAvailable() || !who || isGuest()) return;
+  if ($('modal') && !$('modal').classList.contains('hidden')) return;   // открыта модалка — там своя камера
+  if (!$('view-deal') || $('view-deal').classList.contains('hidden')) return;
+  const st = $('photo-stage');
+  if (!st || !st.classList.contains('big') || document.hidden) return;
+  stageStarting = true;
+  let s;
+  try{
+    s = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 2160 } }
+    });
+  }catch(err){
+    stageStarting = false;   // нет разрешения — остаётся градиентная кнопка, как раньше
+    return;
+  }
+  stageStarting = false;
+  const st2 = $('photo-stage'), v = $('stage-video');
+  if (!st2 || !v || !st2.classList.contains('big') || !$('view-deal') || $('view-deal').classList.contains('hidden') || document.hidden){
+    s.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
+    return;
+  }
+  stageStream = s;
+  icBroken = false;
+  v.srcObject = s;
+  try{
+    const tr = s.getVideoTracks()[0];
+    const caps = (tr && tr.getCapabilities) ? tr.getCapabilities() : {};
+    if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0){
+      tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    }
+  }catch(e){}
+  try{
+    if (!(v.readyState >= 2 && v.videoWidth)){
+      await new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error('камера не ответила')), 8000);
+        v.onloadedmetadata = () => { clearTimeout(t); res(); };
+      });
+    }
+  }catch(e){
+    stageCamStop();
+    return;
+  }
+  if (stageStream !== s || !$('photo-stage') || !$('photo-stage').classList.contains('big')){ stageCamStop(); return; }
+  st2.classList.add('live');
+  startCamScan(v, stageTakeShot);
+}
+
+async function stageTakeShot(){
+  if (stageBusy || !stageStream) return;
+  stageBusy = true;
+  stopCamScan();
+  const v = $('stage-video');
+  let photo;
+  try{
+    photo = await captureBest(v, stageStream);
+  }catch(err){
+    stageBusy = false;
+    toast('Не удалось снять кадр: ' + (err.message || err));
+    if (stageStream) startCamScan(v, stageTakeShot);
+    return;
+  }
+  stageBusy = false;
+  stageCamStop();
+  lastRecognitionPhoto = photo;
+  await runRecognition(photo);
+}
 async function photoSecureUrl(){
   if (location.protocol === 'https:') return null;
   try{
@@ -2886,6 +2994,7 @@ async function openHttpPhotoHint(){
   location.href = su + sep + 'cam=1';
 }
 $('btn-photo').onclick = () => {
+  if (stageStream){ stageTakeShot(); return; }
   if (camAvailable()) openCamera();
   else openHttpPhotoHint();
 };
@@ -2954,7 +3063,7 @@ function switchView(v){
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();
   if (v === 'stats') renderStats();
-  if (v === 'deal') renderDeal();
+  if (v === 'deal') renderDeal(); else stageCamStop();
   window.scrollTo({top:0});
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
@@ -2986,6 +3095,10 @@ if (!who){ renderLogin(); $('login-overlay').classList.remove('hidden'); }
 else syncState();
 setInterval(pollState, 1500);
 loadNamesFromServer();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stageCamStop();
+  else if (currentView === 'deal') stageCamStart();
+});
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
   navigator.serviceWorker.register('sw.js').catch(() => {});
