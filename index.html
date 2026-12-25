@@ -1200,7 +1200,7 @@ function applyRole(){
   const guest = isGuest();
   const nb = $('who-btn');
   const host = isHost();
-  nb.textContent = who ? (guest ? 'Гость' : state.names[who.idx] + (host ? ' · ведущий' : '')) : 'Войти';
+  nb.textContent = who ? (guest ? 'Гость' : state.names[who.idx]) : 'Войти';
   $('footer-bar').classList.toggle('hidden', guest);
   $('btn-new-series').classList.toggle('hidden', !host);
   $('btn-close-series').classList.toggle('hidden', !host);
