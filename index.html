@@ -1098,6 +1098,7 @@ function save(){
 
 function ensureClosed(){
   if (!Array.isArray(state.closed)) state.closed = [];
+  if (!Array.isArray(state.fiftyAlerted)) state.fiftyAlerted = [];
   state.closed = state.closed.filter(c => c && typeof c === 'object' && c.id);
 }
 
@@ -1425,7 +1426,7 @@ function updateConfirmHint(){
     box.innerHTML = '<span class="badge ok">раунд засчитан ✓</span> — выложите расклады следующей раздачи.' +
       (calcShown ? ' <button class="btn small" id="btn-reopen-calc">Показать итоги</button>' : '');
     const rbc = $('btn-reopen-calc');
-    if (rbc) rbc.onclick = () => { calcShown = true; showDealResult(); };
+    if (rbc) rbc.onclick = () => { calcShown = true; showDealResult(true); };
     return;
   }
   if (!full.length){ box.textContent = ''; return; }
@@ -1436,7 +1437,7 @@ function updateConfirmHint(){
       : '<span class="badge ok">все расклады выложены ✓</span>') +
       ((calcShown || disputed) ? ' <button class="btn small" id="btn-reopen-calc">Показать результат</button>' : '');
     const rb = $('btn-reopen-calc');
-    if (rb) rb.onclick = () => { calcShown = true; showDealResult(); };
+    if (rb) rb.onclick = () => { calcShown = true; showDealResult(true); };
     return;
   }
   box.innerHTML = 'Выложили: ' + full.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))).join(', ') +
@@ -1450,7 +1451,7 @@ function maybeAutoCalc(){
   const ready = allHandsFull() || (state.cur.dealClosed && state.deals.some(d => d.id === state.cur.dealId));
   if (!ready) return;
   calcShown = true;
-  showDealResult();
+  showDealResult(true);
 }
 /* ── раунд завершается сам: как только все расклады выложены, ведущий клиент пишет раздачу в серию ──
    state.cur.dealId — id авто-записи текущего раунда (0 — не записан; -2 — запись удалена вручную,
@@ -1809,11 +1810,11 @@ function seriesSummaryHtml(){
       '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' +
         (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td></tr>';
   }
-  return '<h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
+  return '<div id="modal-series-stats"><h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
     '<table><thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th></tr></thead>' +
-    '<tbody>' + rows + '</tbody></table>';
+    '<tbody>' + rows + '</tbody></table></div>';
 }
-function showDealResult(){
+function showDealResult(autoScroll){
   const hands = shownHands();
   const r = calculateDeal(hands);
   let handsHtml = '';
@@ -1845,7 +1846,7 @@ function showDealResult(){
       '<p class="muted" id="save-deal-note" style="margin:12px 0 0;text-align:center;">Раунд записан в серию автоматически' +
       (state.host !== null ? ' — ведущий: ' + escapeHtml(state.names[state.host]) : '') + '.</p>') +
     '<div class="footer-bar">' +
-      '<button class="btn" onclick="closeModal()">Закрыть</button>' +
+      '<button class="btn" onclick="closeResultModal()">Закрыть</button>' +
       (isH ? '<button class="btn warn" id="btn-fix-deal">Исправить раунд</button>' : '') +
       (isH && disputed ? '<button class="btn primary" id="btn-accept-deal">Вернуть раунд</button>' : '') +
     '</div>'
@@ -1875,6 +1876,13 @@ function showDealResult(){
     state.cur.disputed = 0; state.cur.dealClosed = false; calcShown = false;
     save(); closeModal(); renderDeal();
   };
+  // после окончания ввода раскладов — сразу показываем окно статистики серии
+  if (autoScroll){
+    setTimeout(() => {
+      const el = document.getElementById('modal-series-stats');
+      if (el && el.scrollIntoView) el.scrollIntoView({block: 'start'});
+    }, 60);
+  }
 }
 
 /* кнопки раздачи */
@@ -1990,12 +1998,46 @@ function buildSeriesRecord(deals, names, startedAt, id){
   return rec;
 }
 
-function closeSeries(){
+/* оповещение: кто-то набрал 50 очков за серию — предложить закрыть сессию и начать новую */
+function maybeFiftyAlert(){
+  const deals = state.deals || [];
+  if (!deals.length) return;
+  const NSc = seats();
+  const totals = Array(NSc).fill(0);
+  deals.forEach(d => { for (let i = 0; i < NSc; i++) totals[i] += (d.scores && d.scores[i]) || 0; });
+  if (!Array.isArray(state.fiftyAlerted)) state.fiftyAlerted = [];
+  const hit = [];
+  for (let i = 0; i < NSc; i++) if (totals[i] >= 50 && state.fiftyAlerted.indexOf(i) < 0) hit.push(i);
+  if (!hit.length) return;
+  hit.forEach(i => state.fiftyAlerted.push(i));
+  save();
+  const isH = isHost();
+  const nm = i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)));
+  openModal(
+    '<h2>🎉 ' + hit.map(nm).join(', ') + (hit.length > 1 ? ' набрали' : ' набрал') + ' 50 очков!</h2>' +
+    '<p>' + hit.map(i => '<b>' + nm(i) + '</b> — ' + totals[i] + ' очков').join(' · ') + '</p>' +
+    '<p class="muted">Пора закрывать сессию? Закрытая серия уйдёт в архив статистики, а потом можно начать новую.</p>' +
+    '<div class="footer-bar">' +
+      '<button class="btn" onclick="closeModal()">Продолжить игру</button>' +
+      (isH ? '<button class="btn" id="btn-fifty-close">Закрыть сессию</button>' : '') +
+      (isH ? '<button class="btn primary" id="btn-fifty-new">Закрыть и начать новую</button>' : '') +
+    '</div>'
+  );
+  const cb = $('btn-fifty-close');
+  if (cb) cb.onclick = () => { closeModal(); closeSeries(true); };
+  const nb = $('btn-fifty-new');
+  if (nb) nb.onclick = () => { closeModal(); closeSeries(true); switchView('deal'); };
+}
+
+/* «Закрыть» в окне итогов: после закрытия — проверить рубеж 50 очков */
+function closeResultModal(){ closeModal(); maybeFiftyAlert(); }
+
+function closeSeries(skipConfirm){
   if (isGuest()) return;
   if (!isHost()){ toast('Закрыть серию может только ведущий.'); return; }
   const deals = state.deals || [];
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
-  if (!confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
+  if (skipConfirm !== true && !confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
   const text = resultsText();
   const recipients = ['-1001686371677'];
   ensureClosed();
@@ -2004,6 +2046,8 @@ function closeSeries(){
   state.closed.push(rec);
   state.deals = [];
   state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
+  state.cur.dealId = 0; state.cur.dealClosed = false; state.cur.disputed = 0; calcShown = false;
+  state.fiftyAlerted = [];
   state.startedAt = null;
   save();
   renderAll();
@@ -2021,7 +2065,7 @@ function closeSeries(){
   }
 }
 
-$('btn-close-series').onclick = closeSeries;
+$('btn-close-series').onclick = () => closeSeries();
 
 function statsScope(){
   ensureClosed();
@@ -2601,7 +2645,7 @@ $('file-import').onchange = (e) => {
 $('btn-new-series').onclick = () => {
   if (!isHost()){ toast('Новую серию заводит только ведущий.'); return; }
   if (confirm('Очистить всю серию (' + state.deals.length + ' раздач)? Это необратимо.')){
-    state.deals = []; state.startedAt = null; state.cur.dealId = -2; save(); renderAll();
+    state.deals = []; state.startedAt = null; state.cur.dealId = -2; state.fiftyAlerted = []; save(); renderAll();
   }
 };
 
