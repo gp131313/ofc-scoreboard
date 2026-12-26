@@ -2128,16 +2128,14 @@ function renderStats(){
       agg[i].wins += pl.wins || 0;
     }
   });
-  agg.forEach(a => { a.avg = a.rounds ? a.total / a.rounds : 0; });
   h += '<div class="panel"><h2>Игроки</h2><div class="tbl-wrap"><table class="stbl"><thead><tr>' +
-    '<th>Игрок</th><th>Серий</th><th>Раундов</th><th>Очки</th><th>Среднее</th><th>Победы в сериях</th>' +
+    '<th>Игрок</th><th>Серий</th><th>Раундов</th><th>Очки</th><th>Победы в сериях</th>' +
     '<th>Лучший раунд</th><th>Роялти</th><th>Фолы</th></tr></thead><tbody>';
   agg.slice().sort((a, b) => b.total - a.total).forEach(a => {
     h += '<tr><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + a.rounds + '</td>' +
       '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
-      '<td class="num">' + a.avg.toFixed(2) + '</td>' +
       '<td class="num">' + a.wins + '</td>' +
       '<td class="num">' + (a.best === null ? '—' : (a.best > 0 ? '+' + a.best : a.best)) + '</td>' +
       '<td class="num">' + a.royal + '</td>' +
@@ -2152,13 +2150,12 @@ function renderStats(){
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
   h += '<div class="panel"><h2>Рейтинг за серию</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
     '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Победы в сериях</th>' +
-    '<th>Серий</th><th>Очки всего</th><th>Среднее за серию</th></tr></thead><tbody>';
+    '<th>Серий</th><th>Очки всего</th></tr></thead><tbody>';
   ratedS.forEach((a, k) => {
     h += '<tr><td>' + medalFor(serPlace[k]) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
       '<td class="num">' + a.series + '</td>' +
-      '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td>' +
-      '<td class="num">' + (a.series ? (a.total / a.series).toFixed(1) : '—') + '</td></tr>';
+      '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td></tr>';
   });
   h += '</tbody></table></div></div>';
 
