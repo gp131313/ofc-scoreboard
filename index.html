@@ -96,9 +96,10 @@ button{font-family:inherit;}
 .ah-combo{font-size:12px; font-weight:600; color:var(--txt); flex:1 1 100%; margin-left:0;}
 .ah-combo.pend{color:var(--accent);}
 .tbl-wrap{overflow-x:auto;}
-.stbl{width:100%; border-collapse:collapse; font-size:14px;}
-.stbl th, .stbl td{padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap;}
-.stbl th{color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.02em;}
+.stbl{width:auto; max-width:100%; border-collapse:collapse; font-size:14px;}
+.stbl th, .stbl td{padding:6px 7px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap;}
+.stbl th{color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.02em; vertical-align:bottom;}
+.stbl th .thl{display:inline-block; max-width:80px; white-space:normal; line-height:1.12; overflow-wrap:break-word;}
 .stbl th:first-child, .stbl td:first-child{text-align:left;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
@@ -1811,7 +1812,7 @@ function seriesSummaryHtml(){
         (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td></tr>';
   }
   return '<div id="modal-series-stats"><h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
-    '<table><thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th></tr></thead>' +
+    '<table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th class="num"><span class="thl">Очки</span></th></tr></thead>' +
     '<tbody>' + rows + '</tbody></table></div>';
 }
 function showDealResult(autoScroll){
@@ -1835,7 +1836,7 @@ function showDealResult(autoScroll){
     (disputed ? '<p style="margin:0 0 10px"><span class="badge bad">раунд снят на исправление</span> ' +
       '<span class="muted">поправьте расклады — итоги появятся снова, когда у всех будет по 13 карт</span></p>' : '') +
     '<div class="ah-grid">' + handsHtml + '</div>' +
-    '<table style="margin-top:12px"><thead><tr><th>Игрок</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<table class="stbl" style="margin-top:12px"><thead><tr><th><span class="thl">Игрок</span></th><th class="num"><span class="thl">Роялти</span></th><th class="num"><span class="thl">Очки</span></th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:12px">' + pairRows + '</div>' +
     (() => { const fz = fantasyList(hands);
       return fz.length ? '<p style="margin:14px 0 0"><span class="badge fz">фэнтези-лэнд</span> ' +
@@ -2096,8 +2097,8 @@ function renderStats(){
   h += '<div class="panel"><h2>Серии</h2><p class="muted" style="margin-top:0">Закрытых серий: ' + closedCount +
     (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
     ' · время в игре: ' + fmtDur(durAll) + '</p>';
-  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>№</th><th>Дата</th><th>Длит.</th><th>Раун.</th>' +
-    '<th>Победитель</th>' + names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '</tr></thead><tbody>';
+  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">№</span></th><th><span class="thl">Дата</span></th><th><span class="thl">Длит.</span></th><th><span class="thl">Раун.</span></th>' +
+    '<th><span class="thl">Победитель</span></th>' + names.map(n => '<th><span class="thl">' + escapeHtml(n) + '</span></th>').join('') + '</tr></thead><tbody>';
   series.slice().reverse().forEach(x => {
     const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
     const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
@@ -2128,8 +2129,8 @@ function renderStats(){
     }
   });
   h += '<div class="panel"><h2>Игроки</h2><div class="tbl-wrap"><table class="stbl"><thead><tr>' +
-    '<th>Игрок</th><th>Серий</th><th>Раундов</th><th>Очки</th><th>Победы в сериях</th>' +
-    '<th>Лучший раунд</th><th>Роялти</th><th>Фолы</th></tr></thead><tbody>';
+    '<th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Победы</span></th>' +
+    '<th><span class="thl">Лучший раунд</span></th><th><span class="thl">Роялти</span></th><th><span class="thl">Фолы</span></th></tr></thead><tbody>';
   agg.slice().sort((a, b) => b.total - a.total).forEach(a => {
     h += '<tr><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
@@ -2148,8 +2149,8 @@ function renderStats(){
   const ratedS = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
   h += '<div class="panel"><h2>Рейтинг за серию</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
-    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Победы в сериях</th>' +
-    '<th>Серий</th><th>Очки всего</th></tr></thead><tbody>';
+    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Победы</span></th>' +
+    '<th><span class="thl">Серий</span></th><th><span class="thl">Очки</span></th></tr></thead><tbody>';
   ratedS.forEach((a, k) => {
     h += '<tr><td>' + medalFor(serPlace[k]) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
@@ -2174,8 +2175,8 @@ function renderStats(){
   if (!crows.length){
     h += '<p class="muted" style="margin:0">Пока нет завершённых раздач с картами.</p>';
   } else {
-    h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Комбинация</th>' +
-      Array.from({length: N}, (_, j) => '<th>' + escapeHtml(nm(j)) + '</th>').join('') + '<th>Всего</th><th>Доля</th></tr></thead><tbody>';
+    h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Комбинация</span></th>' +
+      Array.from({length: N}, (_, j) => '<th><span class="thl">' + escapeHtml(nm(j)) + '</span></th>').join('') + '<th><span class="thl">Всего</span></th><th><span class="thl">Доля</span></th></tr></thead><tbody>';
     crows.forEach(r => {
       const [ln, tp] = r.k.split(':');
       h += '<tr><td>' + (LINE_LABEL[ln] || ln) + ' · ' + escapeHtml(tp) + '</td>' +
