@@ -2097,7 +2097,7 @@ function renderStats(){
     (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
     ' · время в игре: ' + fmtDur(durAll) + '</p>';
   h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>№</th><th>Дата</th><th>Длит.</th><th>Раун.</th>' +
-    '<th>Победитель</th><th>Правки</th>' + names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '</tr></thead><tbody>';
+    '<th>Победитель</th>' + names.map(n => '<th>' + escapeHtml(n) + '</th>').join('') + '</tr></thead><tbody>';
   series.slice().reverse().forEach(x => {
     const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
     const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
@@ -2107,7 +2107,6 @@ function renderStats(){
       '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
       '<td>' + x.rounds + '</td>' +
       '<td>' + (x.winner == null ? 'ничья' : '🥇 ' + escapeHtml(nmFor(x, x.winner)) + ' <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
-      '<td class="num">' + (x.deals || []).reduce((a, dd) => a + (dd.fixes || 0), 0) + '</td>' +
       x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
       '</tr>';
   });
