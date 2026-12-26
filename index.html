@@ -1403,7 +1403,7 @@ function updateConfirmHint(){
   if (!wait.length){
     const disputed = !!state.cur.disputed;
     box.innerHTML = (disputed
-      ? '<span class="badge bad">результат оспорен ведущим</span> — исправьте расклад, и результат пересчитается.'
+      ? '<span class="badge bad">раунд снят на исправление</span> — поправьте расклады, итоги появятся снова.'
       : '<span class="badge ok">все расклады выложены ✓</span>') +
       ((calcShown || disputed) ? ' <button class="btn small" id="btn-reopen-calc">Показать результат</button>' : '');
     const rb = $('btn-reopen-calc');
@@ -1429,6 +1429,7 @@ function handSig(h){ return (h.top || []).join(',') + '|' + (h.mid || []).join('
 function handsSig(hands){ return hands.map(handSig).join(';'); }
 function syncAutoDeal(){
   if (!isHost()) return;
+  if (state.cur.disputed) return; // раунд снят на исправление ведущим — запись вернётся после правки карт
   const curId = state.cur.dealId || 0;
   const full = allHandsFull();
   if (!full){
@@ -1741,6 +1742,28 @@ function pairRowsHtml(pairs){
   });
   return h + '</div>';
 }
+/* статистика серии — в окне итогов раунда (места, очки за серию, среднее) */
+function seriesSummaryHtml(){
+  const deals = state.deals || [];
+  if (!deals.length) return '';
+  const NS = seats();
+  const totals = Array(NS).fill(0);
+  deals.forEach(d => { for (let i = 0; i < NS; i++) totals[i] += (d.scores && d.scores[i]) || 0; });
+  const places = totals.map(v => 1 + totals.filter(x => x > v).length);
+  const order = Array.from({length: NS}, (_, i) => i)
+    .sort((a, b) => (places[a] - places[b]) || (totals[b] - totals[a]) || (a - b));
+  let rows = '';
+  for (const i of order){
+    rows += '<tr><td>' + medalFor(places[i]) + '</td>' +
+      '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
+      '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' +
+        (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td>' +
+      '<td class="num">' + (totals[i] / deals.length).toFixed(1) + '</td></tr>';
+  }
+  return '<h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
+    '<table><thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Среднее</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table>';
+}
 function showDealResult(){
   const hands = state.cur.hands;
   const r = calculateDeal(hands);
@@ -1759,36 +1782,50 @@ function showDealResult(){
   const disputed = !!state.cur.disputed;
   openModal(
     '<h2>Результат раздачи</h2>' +
-    (disputed ? '<p style="margin:0 0 10px"><span class="badge bad">результат оспорен ведущим</span> ' +
-      '<span class="muted">исправьте расклады — результат пересчитается</span></p>' : '') +
+    (disputed ? '<p style="margin:0 0 10px"><span class="badge bad">раунд снят на исправление</span> ' +
+      '<span class="muted">поправьте расклады — итоги появятся снова, когда у всех будет по 13 карт</span></p>' : '') +
     '<div class="ah-grid">' + handsHtml + '</div>' +
     '<table style="margin-top:12px"><thead><tr><th>Игрок</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:12px">' + pairRows + '</div>' +
+    seriesSummaryHtml() +
     (isH ? '<p class="muted" style="margin:12px 0 0;text-align:center;">Раунд записан в серию автоматически.</p>' :
       '<p class="muted" id="save-deal-note" style="margin:12px 0 0;text-align:center;">Раунд записан в серию автоматически' +
       (state.host !== null ? ' — ведущий: ' + escapeHtml(state.names[state.host]) : '') + '.</p>') +
     '<div class="footer-bar">' +
       '<button class="btn" onclick="closeModal()">Закрыть</button>' +
-      (isH ? '<button class="btn warn" id="btn-dispute-deal">Оспорить</button>' : '') +
-      (isH ? '<button class="btn primary" id="btn-new-deal">Новая раздача</button>' : '') +
+      (isH ? '<button class="btn warn" id="btn-fix-deal">Исправить раунд</button>' : '') +
+      (isH && disputed ? '<button class="btn primary" id="btn-accept-deal">Вернуть раунд</button>' :
+        (isH ? '<button class="btn primary" id="btn-new-deal">Новая раздача</button>' : '')) +
     '</div>'
   );
   $('modal-box').dataset.kind = 'result';
-  const db = $('btn-dispute-deal');
+  const db = $('btn-fix-deal');
   if (db) db.onclick = () => {
-    if (!isHost()){ toast('Оспорить результат может только ведущий.'); return; }   // роль могли сменить, пока окно открыто
+    if (!isHost()){ toast('Исправить раунд может только ведущий.'); return; }   // роль могли сменить, пока окно открыто
+    // откат: убрать авто-запись этого раунда из серии, вернуться к вводу этих же раскладов
+    if (state.cur.dealId > 0){
+      state.deals = state.deals.filter(x => x.id !== state.cur.dealId);
+      state.cur.dealId = 0;
+    }
     state.cur.disputed = Date.now();
     calcShown = false;
-    save(); closeModal(); renderDeal();
-    toast('Результат оспорен. Исправьте расклад — расчёт повторится, когда у всех будет по 13 карт.');
+    dealMode = 'input';
+    save(); closeModal(); switchView('deal'); renderDeal();
+    toast('Раунд снят с исправления: поправьте расклады — как только у всех будет по 13 карт, раунд снова засчитается.');
   };
   const nb = $('btn-new-deal');
   if (nb) nb.onclick = () => {
     if (!isHost()){ toast('Начать новую раздачу может только ведущий.'); return; }
     startNewDeal();
   };
+  const ab = $('btn-accept-deal');
+  if (ab) ab.onclick = () => {
+    if (!isHost()){ toast('Вернуть раунд может только ведущий.'); return; }
+    state.cur.disputed = 0; calcShown = false;
+    save(); closeModal(); renderDeal();
+  };
 }
-/* новый раунд: руки пусты, прежняя раздача остаётся в серии (dealId = -1 — «раунд закрыт») */
+/* новый раунд: руки пусты, прежняя раздача остаётся в серии (dealId = 0 — «раунд закрыт») */
 function startNewDeal(){
   state.cur.dealId = 0;
   state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
