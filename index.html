@@ -98,9 +98,10 @@ button{font-family:inherit;}
 .tbl-wrap{overflow-x:auto;}
 .stbl{width:auto; max-width:100%; border-collapse:collapse; font-size:14px;}
 .stbl th, .stbl td{padding:6px 7px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap;}
-.stbl th{color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.02em; vertical-align:bottom;}
+.stbl th{color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.02em; vertical-align:bottom; text-align:center;}
 .stbl th .thl{display:inline-block; white-space:normal; writing-mode:vertical-rl; transform:rotate(180deg); line-height:1.05; max-height:76px; letter-spacing:0; font-size:11.5px;}
-.stbl th:first-child, .stbl td:first-child{text-align:left;}
+.stbl th:first-child{text-align:center;}
+.stbl td:first-child{text-align:left;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
 .photo-stage{display:flex; flex-direction:column; align-items:center; gap:10px; position:sticky; top:0; z-index:40;
@@ -2095,7 +2096,7 @@ function renderStats(){
     (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
     ' · время в игре: ' + fmtDur(durAll) + '</p>';
   h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">№</span></th><th><span class="thl">Дата</span></th><th><span class="thl">Длит.</span></th><th><span class="thl">Раун.</span></th>' +
-    '<th><span class="thl">Победитель</span></th>' + names.map(n => '<th><span class="thl">' + escapeHtml(n) + '</span></th>').join('') + '</tr></thead><tbody>';
+    '<th><span class="thl">Победитель</span></th>' + names.map((n, i) => '<th><span class="thl" style="color:' + COLORS[i] + '">' + escapeHtml(n) + '</span></th>').join('') + '</tr></thead><tbody>';
   series.slice().reverse().forEach(x => {
     const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
     const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
@@ -2104,7 +2105,7 @@ function renderStats(){
       '<td>' + dateStr + '</td>' +
       '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
       '<td>' + x.rounds + '</td>' +
-      '<td>' + (x.winner == null ? 'ничья' : '🥇 ' + escapeHtml(nmFor(x, x.winner)) + ' <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
+      '<td>' + (x.winner == null ? 'ничья' : '🥇 <span style="color:' + COLORS[x.winner] + '">' + escapeHtml(nmFor(x, x.winner)) + '</span> <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
       x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
       '</tr>';
   });
@@ -2126,10 +2127,10 @@ function renderStats(){
     }
   });
   h += '<div class="panel"><h2>Игроки</h2><div class="tbl-wrap"><table class="stbl"><thead><tr>' +
-    '<th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Победы</span></th>' +
+    '<th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Победы в сериях</span></th>' +
     '<th><span class="thl">Лучший раунд</span></th><th><span class="thl">Роялти</span></th><th><span class="thl">Фолы</span></th></tr></thead><tbody>';
   agg.slice().sort((a, b) => b.total - a.total).forEach(a => {
-    h += '<tr><td>' + escapeHtml(nm(a.i)) + '</td>' +
+    h += '<tr><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + a.rounds + '</td>' +
       '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
@@ -2146,10 +2147,10 @@ function renderStats(){
   const ratedS = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
   h += '<div class="panel"><h2>Рейтинг за серию</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
-    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Победы</span></th>' +
-    '<th><span class="thl">Серий</span></th><th><span class="thl">Очки</span></th></tr></thead><tbody>';
+    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Победы в сериях</span></th>' +
+    '<th><span class="thl">Серий</span></th><th><span class="thl">Очки всего</span></th></tr></thead><tbody>';
   ratedS.forEach((a, k) => {
-    h += '<tr><td>' + medalFor(serPlace[k]) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
+    h += '<tr><td>' + medalFor(serPlace[k]) + '</td><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
       '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td></tr>';
@@ -2173,7 +2174,7 @@ function renderStats(){
     h += '<p class="muted" style="margin:0">Пока нет завершённых раздач с картами.</p>';
   } else {
     h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Комбинация</span></th>' +
-      Array.from({length: N}, (_, j) => '<th><span class="thl">' + escapeHtml(nm(j)) + '</span></th>').join('') + '<th><span class="thl">Всего</span></th><th><span class="thl">Доля</span></th></tr></thead><tbody>';
+      Array.from({length: N}, (_, j) => '<th><span class="thl" style="color:' + COLORS[j] + '">' + escapeHtml(nm(j)) + '</span></th>').join('') + '<th><span class="thl">Всего</span></th><th><span class="thl">Доля</span></th></tr></thead><tbody>';
     crows.forEach(r => {
       const [ln, tp] = r.k.split(':');
       h += '<tr><td>' + (LINE_LABEL[ln] || ln) + ' · ' + escapeHtml(tp) + '</td>' +
