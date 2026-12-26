@@ -222,6 +222,8 @@ button{font-family:inherit;}
 .badge{display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:700;}
 .badge.ok{background:rgba(76,175,80,.18); color:#7fd487;}
 .badge.bad{background:rgba(224,90,90,.2); color:#ff9d9d;}
+.badge.fz{background:rgba(120,90,220,.28); color:#c3b0ff;}
+.fz-note{margin:8px 0; padding:8px 12px; border:1px solid rgba(120,90,220,.55); border-radius:10px; background:rgba(120,90,220,.12); font-size:13px;}
 /* таблицы */
 table{width:100%; border-collapse:collapse; font-size:14px;}
 th,td{border-bottom:1px solid var(--line); padding:8px 6px; text-align:left;}
@@ -395,6 +397,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <button class="btn small photo-manual" id="btn-photo-manual">или ввести карты вручную</button>
     </div>
     <div id="fix-log"></div>
+    <div id="fantasy-note"></div>
 
     <div id="deal-body">
     <div id="deal-input">
@@ -773,6 +776,28 @@ function evalHand(hand){
     bot: {ev: b, name: comboName(2, b), royal: r2, kickNote: kickNote(comboKickers(2, b, bot))},
   };
   return res;
+}
+
+/* ───────────────────────── фэнтези-лэнд ─────────────────────────
+   вход/удержание: верхняя линия — пара дам или выше (QQ+), либо сет; фол — не заработал.
+   Классический OFC: следующая раздача приходит игроку сразу 13 картами. */
+function earnsFantasy(hand){
+  if (!hand) return false;
+  const ev = evalHand(hand);
+  if (!ev.complete || !ev.valid) return false;
+  const t = ev.lines.top.ev;
+  return t.k === 2 || (t.k === 1 && t.key[0] >= 10);
+}
+function fantasyList(hands){
+  const out = [];
+  for (let i = 0; i < (hands ? hands.length : 0); i++) if (earnsFantasy(hands[i])) out.push(i);
+  return out;
+}
+/* кто в фэнтези-лэнде на текущую раздачу — по последней записи серии */
+function fantasyNow(){
+  const ds = state.deals || [];
+  const d = ds.length ? ds[ds.length - 1] : null;
+  return (d && Array.isArray(d.fantasy)) ? d.fantasy : [];
 }
 
 /* ───────────────────────── комбинации линий (в т.ч. неполных) ───────────────────────── */
@@ -1462,13 +1487,15 @@ function syncAutoDeal(){
       if (!state.startedAt) state.startedAt = now;
       const r = calculateDeal(state.cur.hands);
       d = {id: now, ts: now, hands: JSON.parse(JSON.stringify(state.cur.hands)),
-        scores: r.scores.slice(), manual: false, fixes: (state.cur.fixes || []).slice(), auto: true};
+        scores: r.scores.slice(), manual: false, fixes: (state.cur.fixes || []).slice(), auto: true,
+        fantasy: fantasyList(state.cur.hands)};
       state.deals.push(d);
     }
   } else if (d.hands && handsSig(d.hands) !== sig){
     const r = calculateDeal(state.cur.hands);
     d.hands = JSON.parse(JSON.stringify(state.cur.hands));
     d.scores = r.scores.slice();
+    d.fantasy = fantasyList(state.cur.hands);
   }
   // раунд засчитан: стол свободен под следующий раунд — руки очищаются сами
   state.cur.dealId = d.id;
@@ -1489,7 +1516,7 @@ function renderAllHands(){
     if (ev.complete) badge = ev.valid ? '<span class="badge ok">роялти ' + ev.royal + '</span>'
                                        : '<span class="badge bad">ФОЛ</span>';
     card.innerHTML = '<div class="ah-head"><span class="pchip" style="background:' + COLORS[i] + '"></span><b>' +
-      escapeHtml(state.names[i]) + '</b> ' + badge + '</div>';
+      escapeHtml(state.names[i]) + '</b> ' + badge + (fantasyNow().includes(i) ? ' <span class="badge fz">фэнтези</span>' : '') + '</div>';
     ['top', 'mid', 'bot'].forEach(ln => {
       const row = el('div', 'ah-line');
       const lab = el('span', 'rlab', { top: 'верх', mid: 'средняя', bot: 'низ' }[ln]);
@@ -1541,6 +1568,15 @@ function updatePhotoStage(){
   if (up) stageCamStop(); else stageCamStart();
 }
 
+function renderFantasyNote(){
+  const box = $('fantasy-note');
+  if (!box) return;
+  const list = fantasyNow();
+  if (!list.length){ box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="fz-note"><b>Фэнтези-лэнд:</b> ' +
+    list.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))).join(', ') +
+    ' — эта раздача приходит им сразу 13 картами.</div>';
+}
 function renderDeal(){
   updatePhotoStage();
   const allView = dealMode === 'all';
@@ -1549,6 +1585,7 @@ function renderDeal(){
   const mmb = $('btn-manual-mode');
   if (mmb) mmb.textContent = dealMode === 'input' ? 'Все расклады' : 'Ручной ввод карт';
   renderFixLog();
+  renderFantasyNote();
   if (allView){
     renderAllHands();
     updateConfirmHint();
@@ -1802,6 +1839,10 @@ function showDealResult(){
     '<div class="ah-grid">' + handsHtml + '</div>' +
     '<table style="margin-top:12px"><thead><tr><th>Игрок</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:12px">' + pairRows + '</div>' +
+    (() => { const fz = fantasyList(hands);
+      return fz.length ? '<p style="margin:14px 0 0"><span class="badge fz">фэнтези-лэнд</span> ' +
+        fz.map(i => '<b>' + escapeHtml(state.names[i] || ('Игрок ' + (i + 1))) + '</b>').join(', ') +
+        ' — в следующей раздаче получают 13 карт сразу.</p>' : ''; })() +
     seriesSummaryHtml() +
     (isH ? '<p class="muted" style="margin:12px 0 0;text-align:center;">Раунд записан в серию автоматически.</p>' :
       '<p class="muted" id="save-deal-note" style="margin:12px 0 0;text-align:center;">Раунд записан в серию автоматически' +
