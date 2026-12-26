@@ -436,7 +436,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     </div>
 
     <div class="footer-bar" id="footer-bar">
-      <button class="btn" id="btn-clear-player">Очистить игрока</button>
       <button class="btn small" id="btn-manual-mode">Ручной ввод карт</button>
       <button class="btn" id="btn-manual">Ввести очки вручную</button>
       <input type="file" id="file-photo" accept="image/*" capture="environment" class="hidden">
@@ -1911,12 +1910,6 @@ $('btn-manual').onclick = () => {
 };
 
 /* кнопки раздачи */
-$('btn-clear-player').onclick = () => {
-  state.cur.hands[state.cur.active] = blankHand();
-  handsChanged();
-  state.cur.line = 'top'; save(); renderDeal();
-};
-
 /* ───────────────────────── серия ───────────────────────── */
 function fmtDur(ms){
   ms = Math.max(0, ms || 0);
