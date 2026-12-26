@@ -2145,22 +2145,8 @@ function renderStats(){
   });
   h += '</tbody></table></div></div>';
 
-  // ── Рейтинг за раунд
-  const rated = agg.slice().sort((a, b) => (b.avg - a.avg) || (b.total - a.total));
-  const rankBy = (arr, cmp) => arr.map(a => 1 + arr.filter(b => cmp(b, a)).length);
-  const ratePlace = rankBy(rated, (b, a) => (b.avg > a.avg) || (b.avg === a.avg && b.total > a.total));
-  h += '<div class="panel"><h2>Рейтинг за раунд</h2><p class="muted" style="margin-top:0">Сортировка по среднему за раунд (очки ÷ раунды).</p>' +
-    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th>Место</th><th>Игрок</th><th>Среднее за раунд</th>' +
-    '<th>Раундов</th><th>Очки всего</th></tr></thead><tbody>';
-  rated.forEach((a, k) => {
-    h += '<tr><td>' + medalFor(ratePlace[k]) + '</td><td>' + escapeHtml(nm(a.i)) + '</td>' +
-      '<td class="num"><b>' + a.avg.toFixed(2) + '</b></td>' +
-      '<td class="num">' + a.rounds + '</td>' +
-      '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td></tr>';
-  });
-  h += '</tbody></table></div></div>';
-
   // ── Рейтинг за серию
+  const rankBy = (arr, cmp) => arr.map(a => 1 + arr.filter(b => cmp(b, a)).length);
   const fmtWins = w => Number.isInteger(w) ? String(w) : w.toFixed(1);
   const ratedS = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
@@ -2540,7 +2526,6 @@ function resultsText(){
   });
   lines.push('');
   lines.push('Победитель: ' + names(leader) + ' (' + sign(totals[leader]) + ', ' + wins[leader] + ' лучших раундов)');
-  lines.push('Среднее за раунд: ' + order.map(i => short(i) + ' ' + sign((totals[i] / deals.length).toFixed(1))).join(' · '));
   lines.push('Лучший раунд: ' + order.map(i => short(i) + ' ' + sign(best[i])).join(' · '));
   lines.push('Худший раунд: ' + order.map(i => short(i) + ' ' + sign(worst[i])).join(' · '));
   const fastest = tt.rows.reduce((a, r) => !a || r.ms < a.ms ? r : a, null);
