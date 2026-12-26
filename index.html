@@ -1890,17 +1890,14 @@ function showDealResult(autoScroll){
 /* ───────────────────────── серия ───────────────────────── */
 function fmtDur(ms){
   ms = Math.max(0, ms || 0);
-  const sec = Math.round(ms / 1000);
-  if (sec < 60) return sec + ' с';
-  const m = Math.floor(sec / 60), r = sec % 60;
-  if (m < 60) return m + ' мин' + (r ? ' ' + r + ' с' : '');
-  const h = Math.floor(m / 60), mm = m % 60;
+  const min = Math.round(ms / 60000);
+  if (min < 1) return '<1 мин';
+  if (min < 60) return min + ' мин';
+  const h = Math.floor(min / 60), mm = min % 60;
   return h + ' ч' + (mm ? ' ' + mm + ' мин' : '');
 }
-function fmtClock(ts, sec){
-  const o = {hour: '2-digit', minute: '2-digit'};
-  if (sec) o.second = '2-digit';
-  return new Date(ts).toLocaleTimeString('ru-RU', o);
+function fmtClock(ts){
+  return new Date(ts).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
 }
 function dealTimings(){
   const deals = state.deals || [];
@@ -1938,12 +1935,12 @@ function renderTimeBlock(){
     let wi = 0;
     for (let k = 1; k < sc2.length; k++) if (sc2[k] > sc2[wi]) wi = k;
     const bg = sc2[wi] > 0 ? COLORS[wi] : '#4a5568';
-    const tip = 'Раунд ' + (r.i + 1) + ': ' + fmtClock(r.from, true) + ' → ' + fmtClock(r.to, true) + ' · ' + fmtDur(r.ms);
+    const tip = 'Раунд ' + (r.i + 1) + ': ' + fmtClock(r.from) + ' → ' + fmtClock(r.to) + ' · ' + fmtDur(r.ms);
     const share = r.ms / total;
     bar += '<div class="ts-seg" style="flex:' + Math.max(r.ms, total * 0.015) + ' 1 0; background:' + bg + '" title="' + tip + '">' +
       (share >= 0.07 ? (r.i + 1) : '') + '</div>';
   });
-  bar += '</div><div class="ts-axis"><span>' + fmtClock(tt.start, true) + '</span><span>' + fmtDur(tt.total) + '</span><span>' + fmtClock(tt.end, true) + '</span></div>';
+  bar += '</div><div class="ts-axis"><span>' + fmtClock(tt.start) + '</span><span>' + fmtDur(tt.total) + '</span><span>' + fmtClock(tt.end) + '</span></div>';
   sc.innerHTML = bar;
 }
 
