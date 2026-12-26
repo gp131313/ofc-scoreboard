@@ -1773,11 +1773,10 @@ function seriesSummaryHtml(){
     rows += '<tr><td>' + medalFor(places[i]) + '</td>' +
       '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
       '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' +
-        (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td>' +
-      '<td class="num">' + (totals[i] / deals.length).toFixed(1) + '</td></tr>';
+        (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td></tr>';
   }
   return '<h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
-    '<table><thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Среднее</th></tr></thead>' +
+    '<table><thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th></tr></thead>' +
     '<tbody>' + rows + '</tbody></table>';
 }
 function showDealResult(){
@@ -2178,7 +2177,7 @@ function renderSeries(){
     }
   });
   const places = deals.length ? totals.map(v => 1 + totals.filter(x => x > v).length) : Array(seats()).fill(null);
-  let t = '<thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th><th class="num">Среднее</th><th class="num">Лучшая</th><th class="num">Худшая</th></tr></thead><tbody>';
+  let t = '<thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th></tr></thead><tbody>';
   // строки итогов — по медалькам (место, затем очки), а не в порядке посадки
   const order = Array.from({length: seats()}, (_, i) => i).sort((a, b) => {
     const pa = places[a] === null ? seats() + 1 : places[a];
@@ -2190,10 +2189,7 @@ function renderSeries(){
     t += '<tr><td>' + medalFor(places[i]) + '</td>' +
       '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
       '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' + (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td>' +
-      '<td class="num">' + deals.length + '</td>' +
-      '<td class="num">' + (deals.length ? (totals[i] / n).toFixed(1) : '—') + '</td>' +
-      '<td class="num">' + (best[i] === null ? '—' : (best[i] > 0 ? '+' : '') + best[i]) + '</td>' +
-      '<td class="num">' + (worst[i] === null ? '—' : worst[i]) + '</td></tr>';
+      '<td class="num">' + deals.length + '</td></tr>';
   }
   t += '</tbody>';
   $('series-table').innerHTML = t;
