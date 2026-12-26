@@ -437,7 +437,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
     <div class="footer-bar" id="footer-bar">
       <button class="btn small" id="btn-manual-mode">Ручной ввод карт</button>
-      <button class="btn" id="btn-manual">Ввести очки вручную</button>
       <input type="file" id="file-photo" accept="image/*" capture="environment" class="hidden">
     </div>
     </div><!-- /deal-body -->
@@ -1250,7 +1249,6 @@ function applyRole(){
   $('btn-new-series').classList.toggle('hidden', !host);
   $('btn-close-series').classList.toggle('hidden', !host);
   $('btn-import').classList.toggle('hidden', !host);
-  $('btn-manual').classList.toggle('hidden', !host);   // ручной ввод очков — только ведущему
   if (guest) dealMode = 'all';
   else if (who && who.type === 'player' && !host) state.cur.active = who.idx;
   const hint = $('all-hint');
@@ -1878,36 +1876,6 @@ function showDealResult(){
     save(); closeModal(); renderDeal();
   };
 }
-
-/* ручной ввод очков */
-$('btn-manual').onclick = () => {
-  if (!isHost()){ toast(hostBlockedText()); return; }
-  let inputs = '';
-  for (let i = 0; i < seats(); i++){
-    inputs += '<label>' + escapeHtml(state.names[i]) + '<input type="number" step="1" id="manual-' + i + '" value="0"></label>';
-  }
-  openModal(
-    '<h2>Ручной ввод очков за раздачу</h2>' +
-    '<p class="muted">Сумма очков должна быть равна нулю (проверка ниже).</p>' +
-    '<div class="inputs">' + inputs + '</div>' +
-    '<div class="err" id="manual-err"></div>' +
-    '<div class="footer-bar"><button class="btn" onclick="closeModal()">Отмена</button>' +
-    '<button class="btn primary" id="btn-manual-save">Сохранить раздачу</button></div>'
-  );
-  $('btn-manual-save').onclick = () => {
-    if (!isHost()){ toast('Сохраняет раздачу только ведущий.'); closeModal(); return; }
-    const vals = Array.from({length: seats()}, (_, i) => parseInt($('manual-' + i).value, 10) || 0);
-    const sum = vals.reduce((a, b) => a + b, 0);
-    if (sum !== 0){
-      $('manual-err').textContent = 'Сумма очков = ' + sum + ', должна быть 0.';
-      return;
-    }
-    const now = Date.now();
-    if (!state.startedAt) state.startedAt = now;
-    state.deals.push({id: now, ts: now, hands: null, scores: vals, manual: true});
-    save(); closeModal(); renderAll();
-  };
-};
 
 /* кнопки раздачи */
 /* ───────────────────────── серия ───────────────────────── */
