@@ -288,6 +288,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   100%{box-shadow:0 0 0 18px rgba(74,222,128,0); transform:scale(1);}
 }
 .ah-card.pub{animation:pubGlow 1.6s ease-out; border-color:#4ade80;}
+.ah-card.ro{cursor:default;}
 .ah-card.pub .badge{animation:pubBadge .5s ease-out;}
 @keyframes pubBadge{0%{transform:scale(.7); opacity:.4;} 60%{transform:scale(1.18);} 100%{transform:scale(1); opacity:1;}}
 @media (prefers-reduced-motion:reduce){ .ah-card.pub{animation:none;} }
@@ -1021,9 +1022,8 @@ function normalizeState(){
     bot: Array.isArray(h && h.bot) ? h.bot : [],
   }));
   if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
-  if (!Array.isArray(state.cur.ok)) state.cur.ok = [];
-  while (state.cur.ok.length < n) state.cur.ok.push(null);
-  if (state.cur.ok.length > n) state.cur.ok = state.cur.ok.slice(0, n);
+  if (typeof state.cur.disputed !== 'number') state.cur.disputed = 0;
+  if (state.cur.ok !== undefined) delete state.cur.ok;
   if (!state.cur.line) state.cur.line = 'top';
   if (state.cur.active == null || state.cur.active < 0 || state.cur.active >= n) state.cur.active = 0;
   if (!Array.isArray(state.deals)) state.deals = [];
@@ -1144,6 +1144,13 @@ function applyRemote(rev, st){
   saveLocal();
   renderAll();
   applyRole();
+  // окно «Результат раздачи» держим в актуальном виде: чужая правка карт пересчитывает расчёт,
+  // оспоренный результат или неполные расклады — закрывают окно
+  const mbox = $('modal-box');
+  if ($('modal') && !$('modal').classList.contains('hidden') && mbox && mbox.dataset.kind === 'result'){
+    if (state.cur.disputed || !allHandsFull()){ closeModal(); calcShown = false; }
+    else { calcShown = true; showDealResult(); }
+  }
   const afterFp = fixesFingerprint(state);
   if (appliedOnce && beforeFp !== afterFp){
     const fx = (state.cur && state.cur.fixes) || [];
@@ -1369,47 +1376,45 @@ function notePublished(){
   toast('🎉 ' + who2 + (fresh.length > 1 ? ' выложили расклады' : ' выложил расклад'));
 }
 
-/* ── подтверждение раскладов игроками: считаем только когда ВСЕ подтвердили ── */
+/* ── раздача считается, когда у всех игроков выложены все 13 карт (отдельной кнопки подтверждения нет) ── */
 let calcShown = false;
-function handSig(h){ return h.top.join(',') + '|' + h.mid.join(',') + '|' + h.bot.join(','); }
-function isConfirmed(i){
-  const h = state.cur.hands[i];
-  return handFull(h) && !!state.cur.ok && state.cur.ok[i] === handSig(h);
+function allHandsFull(){
+  for (let i = 0; i < seats(); i++) if (!handFull(state.cur.hands[i])) return false;
+  return true;
 }
-function confirmHand(i){
-  if (!canEdit(i)){ toast('Подтвердить свой расклад может сам игрок или ведущий.'); return; }
-  if (!handFull(state.cur.hands[i])){ toast('В раскладе ещё не 13 карт.'); return; }
-  if (!Array.isArray(state.cur.ok)) state.cur.ok = [];
-  state.cur.ok[i] = handSig(state.cur.hands[i]);
+/* любая правка карт — это новый расклад: результат пересчитаем заново, оспаривание снимаем */
+function handsChanged(){
   calcShown = false;
-  save(); renderDeal();
+  state.cur.disputed = 0;
 }
 function updateConfirmHint(){
   const box = $('confirm-hint');
   if (!box) return;
   const n = seats();
-  const done = [], full = [];
+  const full = [], wait = [];
   for (let i = 0; i < n; i++){
-    if (isConfirmed(i)) done.push(i);
     if (handFull(state.cur.hands[i])) full.push(i);
-  }
-  if (done.length === n){
-    box.innerHTML = '<span class="badge ok">все подтвердили ✓</span>' +
-      (calcShown ? ' <button class="btn small" id="btn-reopen-calc">Показать результат</button>' : '');
-    const rb = $('btn-reopen-calc');
-    if (rb) rb.onclick = () => { calcShown = false; showDealResult(); };
-    return;
+    else wait.push(i);
   }
   if (!full.length){ box.textContent = ''; return; }
-  const wait = [];
-  for (let i = 0; i < n; i++) if (!done.includes(i)) wait.push(escapeHtml(state.names[i] || ('Игрок ' + (i + 1))));
-  box.innerHTML = (done.length ? 'Подтвердили: ' + done.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))).join(', ') + '. ' : '') +
-    'Ждём подтверждения: ' + wait.join(', ') + '. Проверьте свои карты и нажмите «Всё верно ✓» в своей карточке.';
+  if (!wait.length){
+    const disputed = !!state.cur.disputed;
+    box.innerHTML = (disputed
+      ? '<span class="badge bad">результат оспорен ведущим</span> — исправьте расклад, и результат пересчитается.'
+      : '<span class="badge ok">все расклады выложены ✓</span>') +
+      ((calcShown || disputed) ? ' <button class="btn small" id="btn-reopen-calc">Показать результат</button>' : '');
+    const rb = $('btn-reopen-calc');
+    if (rb) rb.onclick = () => { calcShown = true; showDealResult(); };
+    return;
+  }
+  box.innerHTML = 'Выложили: ' + full.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))).join(', ') +
+    '. Ждём расклады: ' + wait.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1))) + ' (' +
+      (state.cur.hands[i].top.length + state.cur.hands[i].mid.length + state.cur.hands[i].bot.length) + '/13)').join(', ') + '.';
 }
-/* как только подтвердили все — сразу считаем и показываем результат */
+/* как только у всех 13 карт — сразу считаем и показываем результат (если результат не оспорен) */
 function maybeAutoCalc(){
-  if (calcShown) return;
-  for (let i = 0; i < seats(); i++) if (!isConfirmed(i)) return;
+  if (calcShown || state.cur.disputed) return;
+  if (!allHandsFull()) return;
   calcShown = true;
   showDealResult();
 }
@@ -1425,15 +1430,8 @@ function renderAllHands(){
     let badge = '<span class="muted">' + n + '/13</span>';
     if (ev.complete) badge = ev.valid ? '<span class="badge ok">роялти ' + ev.royal + '</span>'
                                        : '<span class="badge bad">ФОЛ</span>';
-    if (handFull(h)){
-      if (isConfirmed(i)) badge += ' <span class="badge ok">подтвердил ✓</span>';
-      else if (canEdit(i)) badge += ' <button class="btn small primary ok-btn">Всё верно ✓</button>';
-      else badge += ' <span class="muted" style="font-size:12px">ждём подтверждения</span>';
-    }
     card.innerHTML = '<div class="ah-head"><span class="pchip" style="background:' + COLORS[i] + '"></span><b>' +
       escapeHtml(state.names[i]) + '</b> ' + badge + '</div>';
-    const okb = card.querySelector('.ok-btn');
-    if (okb) okb.onclick = (e) => { e.stopPropagation(); confirmHand(i); };
     ['top', 'mid', 'bot'].forEach(ln => {
       const row = el('div', 'ah-line');
       const lab = el('span', 'rlab', { top: 'верх', mid: 'средняя', bot: 'низ' }[ln]);
@@ -1447,8 +1445,7 @@ function renderAllHands(){
           if (!canEdit(i)) return;
           const k = h[ln].indexOf(c);
           if (k >= 0) h[ln].splice(k, 1);
-          if (Array.isArray(state.cur.ok)) state.cur.ok[i] = null;
-          calcShown = false;
+          handsChanged();
           if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
           state.cur.fixes.push({
             ts: Date.now(),
@@ -1525,6 +1522,7 @@ function renderDeal(){
         e.stopPropagation();
         const idx = h[ln].indexOf(c);
         if (idx >= 0) h[ln].splice(idx, 1);
+        handsChanged();
         state.cur.line = ln; save(); renderDeal();
       };
       box.appendChild(b);
@@ -1558,21 +1556,6 @@ function renderDeal(){
   } else {
     st.innerHTML = '<span class="badge bad">ФОЛ</span> Нарушено «низ ≥ средняя ≥ верх» — штраф −6 каждому сопернику, роялти 0.' +
       ' &nbsp;верх: ' + ev.lines.top.name + ' · средняя: ' + ev.lines.mid.name + ' · низ: ' + ev.lines.bot.name;
-  }
-
-  // подтверждение своей руки (в ручном вводе)
-  if (handFull(h) && canEdit(state.cur.active)){
-    const box = el('div', '', '');
-    box.style.marginTop = '8px';
-    if (isConfirmed(state.cur.active)){
-      box.appendChild(el('span', 'badge ok', 'подтвердил ✓'));
-    } else {
-      const cb = el('button', 'btn small primary', 'Всё верно ✓');
-      cb.id = 'btn-confirm-hand';
-      cb.onclick = (e) => { e.stopPropagation(); confirmHand(state.cur.active); };
-      box.appendChild(cb);
-    }
-    st.appendChild(box);
   }
 
   renderDeck();
@@ -1617,6 +1600,7 @@ function renderDeck(){
           if (h[target].length >= lim){ return; }
           h[target].push(c);
           noteGameStart();
+          handsChanged();
           if (h[target].length >= lim){
             // автоматически переводим активную линию на следующую
             const next = firstEmptyLine(h);
@@ -1632,6 +1616,7 @@ function renderDeck(){
             const k = h[ln2].indexOf(c);
             if (k >= 0){ h[ln2].splice(k, 1); state.cur.line = ln2; break; }
           }
+          handsChanged();
           save(); renderDeal();
         };
       } else {
@@ -1644,24 +1629,49 @@ function renderDeck(){
 
 /* ───────────────────────── модальные окна ───────────────────────── */
 function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
-function closeModal(){ stopCamera(); $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
+function closeModal(){ stopCamera(); $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; delete $('modal-box').dataset.kind; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
+/* расклад игрока картами — для итогового окна (то же оформление, что в «Все расклады», но без правки) */
+function resultHandHtml(i){
+  const h = state.cur.hands[i];
+  const ev = evalHand(h);
+  const card = el('div', 'ah-card ro c' + i);
+  const head = el('div', 'ah-head');
+  const chip = el('span', 'pchip');
+  chip.style.background = COLORS[i];
+  head.appendChild(chip);
+  head.appendChild(el('b', '', escapeHtml(state.names[i])));
+  if (ev.complete) head.appendChild(el('span', 'badge ' + (ev.valid ? 'ok' : 'bad'), ev.valid ? 'роялти ' + ev.royal : 'ФОЛ'));
+  card.appendChild(head);
+  ['top', 'mid', 'bot'].forEach(ln => {
+    const le = lineCombos(ln, h[ln]);
+    const row = el('div', 'ah-line');
+    row.appendChild(el('span', 'rlab', {top: 'верх', mid: 'средняя', bot: 'низ'}[ln]));
+    orderCards(h[ln]).forEach(c => {
+      row.appendChild(el('span', 'card inline' + (isRed(c) ? ' red' : '') +
+        (le.hl.indexOf(c) >= 0 ? ' hl' : '') + ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c)));
+    });
+    if (le.name){
+      let txt = le.name + (le.kickNote ? ' · ' + le.kickNote : '');
+      if (le.royal && (le.complete ? ev.valid : true)) txt += le.complete ? ' · ' + le.royal : ' · ≈' + le.royal;
+      row.appendChild(el('span', 'ah-combo' + (le.complete ? '' : ' pend'), txt));
+    }
+    card.appendChild(row);
+  });
+  return card.outerHTML;
+}
 function showDealResult(){
   const hands = state.cur.hands;
   const r = calculateDeal(hands);
+  let handsHtml = '';
+  for (let i = 0; i < seats(); i++) handsHtml += resultHandHtml(i);
   let rows = '';
   for (let i = 0; i < seats(); i++){
     const ev = r.evs[i];
     const sc = r.scores[i];
-    const lines = ev.complete
-      ? (ev.valid
-          ? lineLabel(ev, 'top') + ' · ' + lineLabel(ev, 'mid') + ' · ' + lineLabel(ev, 'bot')
-          : '<span style="color:#ff9d9d">ФОЛ</span> ' + lineLabel(ev, 'top') + ' · ' + lineLabel(ev, 'mid') + ' · ' + lineLabel(ev, 'bot'))
-      : '—';
     rows += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
-      '<td style="font-size:13px">' + lines + '</td>' +
       '<td class="num">' + ev.royal + '</td>' +
       '<td class="num ' + (sc > 0 ? 'pos' : sc < 0 ? 'neg' : '') + '"><b>' + (sc > 0 ? '+' : '') + sc + '</b></td></tr>';
   }
@@ -1671,24 +1681,38 @@ function showDealResult(){
       ': <b>' + (p.si > 0 ? '+' : '') + p.si + '</b> (' + p.detail.join(', ') + ')</div>';
   });
   const isH = isHost();
+  const disputed = !!state.cur.disputed;
   openModal(
     '<h2>Результат раздачи</h2>' +
-    '<table><thead><tr><th>Игрок</th><th>Линии</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    (disputed ? '<p style="margin:0 0 10px"><span class="badge bad">результат оспорен ведущим</span> ' +
+      '<span class="muted">исправьте расклады — результат пересчитается</span></p>' : '') +
+    '<div class="ah-grid">' + handsHtml + '</div>' +
+    '<table style="margin-top:12px"><thead><tr><th>Игрок</th><th class="num">Роялти</th><th class="num">Очки</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:12px">' + pairRows + '</div>' +
     (isH ? '' : '<p class="muted" id="save-deal-note" style="margin:12px 0 0;text-align:center;">' + escapeHtml(hostBlockedText()) + '</p>') +
     '<div class="footer-bar">' +
       '<button class="btn" onclick="closeModal()">Закрыть</button>' +
+      (isH ? '<button class="btn warn" id="btn-dispute-deal">Оспорить</button>' : '') +
       (isH ? '<button class="btn primary" id="btn-save-deal">Сохранить раздачу</button>' : '') +
     '</div>'
   );
+  $('modal-box').dataset.kind = 'result';
+  const db = $('btn-dispute-deal');
+  if (db) db.onclick = () => {
+    if (!isHost()){ toast('Оспорить результат может только ведущий.'); return; }   // роль могли сменить, пока окно открыто
+    state.cur.disputed = Date.now();
+    calcShown = false;
+    save(); closeModal(); renderDeal();
+    toast('Результат оспорен. Исправьте расклад — расчёт повторится, когда у всех будет по 13 карт.');
+  };
   const sb = $('btn-save-deal');
   if (sb) sb.onclick = () => {
     if (!isHost()){ toast('Сохраняет раздачу только ведущий.'); return; }   // роль могли сменить, пока окно открыто
     const now = Date.now();
     if (!state.startedAt) state.startedAt = now;
     state.deals.push({id: now, ts: now, hands: JSON.parse(JSON.stringify(hands)), scores: r.scores.slice(), manual: false, fixes: (state.cur.fixes || []).slice()});
-    state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = []; state.cur.ok = [];
-    calcShown = false;
+    state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
+    handsChanged();
     save(); closeModal(); renderAll();
   };
 }
@@ -1726,13 +1750,12 @@ $('btn-manual').onclick = () => {
 /* кнопки раздачи */
 $('btn-clear-player').onclick = () => {
   state.cur.hands[state.cur.active] = blankHand();
-  if (Array.isArray(state.cur.ok)) state.cur.ok[state.cur.active] = null;
-  calcShown = false;
+  handsChanged();
   state.cur.line = 'top'; save(); renderDeal();
 };
 $('btn-clear-deal').onclick = () => {
-  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = []; state.cur.ok = [];
-  calcShown = false;
+  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
+  handsChanged();
   save(); renderDeal();
 };
 
@@ -2581,12 +2604,12 @@ function showRecognized(d){
     if (!applied){ alert('Выберите расклад, который принадлежит вам.'); return; }
     state.cur.active = meIdx !== null ? meIdx : picks[0];
     state.cur.line = 'top';
-    state.cur.ok = []; calcShown = false;
+    handsChanged();
     noteGameStart();
     dealMode = 'all';
     rcSel = null;
     save(); closeModal(); switchView('deal'); renderDeal();
-    toast('Проверьте свои карты и нажмите «Всё верно ✓» в своей карточке.');
+    toast('Проверьте свои карты: если всё верно, ничего нажимать не нужно — раздача считается, когда расклады выложены у всех.');
     window.scrollTo({top:0});
   };
 }
