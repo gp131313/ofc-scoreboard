@@ -247,6 +247,7 @@ h2{font-size:15px; margin:0 0 8px;}
 .deal-row:last-child{border-bottom:none;}
 .deal-meta{font-size:13px; color:var(--dim);}
 .deal-scores{font-size:13px; margin-top:3px;}
+.deal-hands{margin-top:8px;}
 svg.chart{width:100%; height:auto; display:block;}
 .footer-bar{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
 .footer-bar .btn{flex:1 1 auto;}
@@ -1634,16 +1635,17 @@ $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeMo
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
 /* расклад игрока картами — для итогового окна (то же оформление, что в «Все расклады», но без правки) */
-function resultHandHtml(i){
-  const h = state.cur.hands[i];
+function handCardHtml(i, h, score){
   const ev = evalHand(h);
   const card = el('div', 'ah-card ro c' + i);
   const head = el('div', 'ah-head');
   const chip = el('span', 'pchip');
   chip.style.background = COLORS[i];
   head.appendChild(chip);
-  head.appendChild(el('b', '', escapeHtml(state.names[i])));
+  head.appendChild(el('b', '', escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))));
   if (ev.complete) head.appendChild(el('span', 'badge ' + (ev.valid ? 'ok' : 'bad'), ev.valid ? 'роялти ' + ev.royal : 'ФОЛ'));
+  if (score != null) head.appendChild(el('span', 'badge ' + (score > 0 ? 'ok' : score < 0 ? 'bad' : ''),
+    (score > 0 ? '+' : '') + score));
   card.appendChild(head);
   ['top', 'mid', 'bot'].forEach(ln => {
     const le = lineCombos(ln, h[ln]);
@@ -1661,6 +1663,21 @@ function resultHandHtml(i){
     card.appendChild(row);
   });
   return card.outerHTML;
+}
+function resultHandHtml(i){ return handCardHtml(i, state.cur.hands[i], null); }
+/* расклады сохранённой раздачи — для раскрытия в списке «Серия» */
+function dealHandsHtml(d){
+  if (!Array.isArray(d.hands)) return '';
+  const sc = d.scores || [];
+  let h = '';
+  for (let i = 0; i < seats(); i++){
+    const hand = d.hands[i];
+    if (!hand || !(hand.top || hand.mid || hand.bot)) continue;
+    const n = (hand.top || []).length + (hand.mid || []).length + (hand.bot || []).length;
+    if (!n) continue;
+    h += handCardHtml(i, hand, sc[i] == null ? null : sc[i]);
+  }
+  return '<div class="ah-grid">' + h + '</div>';
 }
 function showDealResult(){
   const hands = state.cur.hands;
@@ -2103,9 +2120,11 @@ function renderSeries(){
     const topSc = scArr.length ? Math.max(...scArr) : null;
     let scoresHtml = scArr.map((s, i) => (topSc !== null && s === topSc ? '🥇 ' : '') + '<span style="color:' + COLORS[i] + '">●</span> ' +
       escapeHtml(state.names[i]) + ' <b class="' + (s > 0 ? 'pos' : s < 0 ? 'neg' : '') + '">' + (s > 0 ? '+' : '') + s + '</b>').join('&nbsp;&nbsp;');
+    const dHands = d.manual ? '' : dealHandsHtml(d);
     row.innerHTML = '<div class="grow"><div><b>Раздача ' + (idx + 1) + '</b> <span class="deal-meta">' + dateStr +
       ' · длилась ' + fmtDur(rt0 ? rt0.ms : 0) + (d.manual ? ' · ручной ввод' : '') +
-      (d.fixes && d.fixes.length ? ' · исправлений: ' + d.fixes.length : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div></div>';
+      (d.fixes && d.fixes.length ? ' · исправлений: ' + d.fixes.length : '') + '</span></div><div class="deal-scores">' + scoresHtml + '</div>' +
+      (dHands ? '<div class="deal-hands hidden" id="deal-hands-' + idx + '">' + dHands + '</div>' : '') + '</div>';
     const del = el('button', 'btn warn', '✕');
     del.style.cssText = 'padding:0; min-width:44px; height:44px;';
     if (!isHost()) del.disabled = true;
@@ -2117,6 +2136,15 @@ function renderSeries(){
         save(); renderAll();
       }
     };
+    if (dHands){
+      const hb = el('button', 'btn', 'Расклады');
+      hb.style.cssText = 'padding:0 10px; height:44px; white-space:nowrap;';
+      hb.onclick = () => {
+        const box = $('deal-hands-' + idx);
+        hb.textContent = box.classList.toggle('hidden') ? 'Расклады' : 'Свернуть';
+      };
+      row.appendChild(hb);
+    }
     row.appendChild(del);
     list.appendChild(row);
   });
