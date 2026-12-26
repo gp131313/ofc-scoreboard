@@ -1677,7 +1677,23 @@ function dealHandsHtml(d){
     if (!n) continue;
     h += handCardHtml(i, hand, sc[i] == null ? null : sc[i]);
   }
-  return '<div class="ah-grid">' + h + '</div>';
+  if (!h) return '';
+  const r = calculateDeal(d.hands);
+  return '<div class="ah-grid">' + h + '</div>' + pairRowsHtml(r.pairs);
+}
+/* блок «Кто с кем» — пары соперников со счётом и разбором (как в «Счёт сейчас») */
+function pairRowsHtml(pairs){
+  let h = '<div class="ls-pairs"><div class="ls-pairs-h">Кто с кем</div>';
+  (pairs || []).forEach(p => {
+    const cls = p.si > 0 ? 'pos' : p.si < 0 ? 'neg' : '';
+    h += '<div class="ls-pair">' +
+      '<span class="ls-pair__names"><span class="pchip" style="' + chipStyle(p.i) + '"></span>' +
+      escapeHtml(state.names[p.i]) + '<span class="ls-pair__vs">vs</span>' +
+      '<span class="pchip" style="' + chipStyle(p.j) + '"></span>' + escapeHtml(state.names[p.j]) + '</span>' +
+      '<span class="ls-pair__si ' + cls + '">' + (p.si > 0 ? '+' : '') + p.si + '</span>' +
+      '<span class="ls-pair__det">' + (p.detail || []).map(escapeHtml).join(', ') + '</span></div>';
+  });
+  return h + '</div>';
 }
 function showDealResult(){
   const hands = state.cur.hands;
@@ -1692,11 +1708,7 @@ function showDealResult(){
       '<td class="num">' + ev.royal + '</td>' +
       '<td class="num ' + (sc > 0 ? 'pos' : sc < 0 ? 'neg' : '') + '"><b>' + (sc > 0 ? '+' : '') + sc + '</b></td></tr>';
   }
-  let pairRows = '';
-  r.pairs.forEach(p => {
-    pairRows += '<div class="deal-meta">' + escapeHtml(state.names[p.i]) + ' vs ' + escapeHtml(state.names[p.j]) +
-      ': <b>' + (p.si > 0 ? '+' : '') + p.si + '</b> (' + p.detail.join(', ') + ')</div>';
-  });
+  let pairRows = pairRowsHtml(r.pairs);
   const isH = isHost();
   const disputed = !!state.cur.disputed;
   openModal(
