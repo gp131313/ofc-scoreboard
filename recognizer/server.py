@@ -717,7 +717,7 @@ def auth(handler, need_host=False, allow_guest=True):
         return None, 403, {'ok': False, 'error': 'устройство ожидает подтверждения ведущего', 'pending': True}
     pl = dev.get('player')
     seats = _seats_now()
-    if isinstance(pl, int) and not isinstance(pl, bool) and seats is not None and pl >= seats:
+    if isinstance(pl, int) and not isinstance(pl, bool) and (pl < 0 or (seats is not None and pl >= seats)):
         return None, 403, {'ok': False, 'away': True, 'player': pl,
                            'error': 'игрок вне стола — место убрано; попросите ведущего вернуть за стол'}
     if not allow_guest and dev.get('player') is None:
@@ -734,8 +734,8 @@ def public_devices(d=None):
     seats = _seats_now()
     for x in d.get('devices') or []:
         pl = x.get('player')
-        away = bool(isinstance(pl, int) and not isinstance(pl, bool) and seats is not None and pl >= seats)
-        out.append({'id': x.get('id'), 'player': pl, 'label': x.get('label') or '',
+        away = bool(isinstance(pl, int) and not isinstance(pl, bool) and (pl < 0 or (seats is not None and pl >= seats)))
+        out.append({'id': x.get('id'), 'player': None if away else pl, 'real_player': pl, 'label': x.get('label') or '',
                     'status': x.get('status') or 'active', 'created': x.get('created') or 0,
                     'last': x.get('last') or 0, 'away': away})
     out.sort(key=lambda x: (x['status'] != 'pending', x['created']))
@@ -1031,6 +1031,38 @@ class Handler(BaseHTTPRequestHandler):
                         i['player'] = a
                 _dev_save(d)
             self._send(200, {'ok': True, 'devices': public_devices()})
+            return
+        if self.path.startswith('/api/devices/reassign'):
+            # вернуть игрока из заморозки не по очереди: устройства переезжают на его новое место
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            ids = body.get('ids') or []
+            pl = body.get('player')
+            if not isinstance(ids, list) or not isinstance(pl, int) or isinstance(pl, bool) or not (0 <= pl < MAX_SEATS):
+                self._send(400, {'ok': False, 'error': 'нужны ids (список) и player 0..7'})
+                return
+            ids = [str(x) for x in ids]
+            with DEV_LOCK:
+                d = _dev_load()
+                n = 0
+                for x in d['devices']:
+                    if x.get('id') in ids:
+                        x['player'] = pl
+                        x['status'] = 'active'
+                        n += 1
+                # чужое устройство на этом же слоте (другой замороженный игрок после swap) — за пределы стола
+                if n:
+                    for x in d['devices']:
+                        if x.get('id') not in ids and x.get('player') == pl:
+                            x['player'] = -1
+                    _dev_save(d)
+            self._send(200, {'ok': True, 'moved': n, 'devices': public_devices()})
             return
         if self.path.startswith('/api/devices/approve'):
             dev, code, err = auth(self, need_host=True)

@@ -666,7 +666,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v78';
+const APP_VERSION = 'ofc-v79';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1108,7 +1108,8 @@ function normalizeState(){
   if (!Array.isArray(state.bench)) state.bench = [];
   state.bench = state.bench.filter(b => b && typeof b === 'object').map(b => ({
     name: String(b.name || 'Игрок'), photo: String(b.photo || ''), tg: String(b.tg || ''),
-    slot: (typeof b.slot === 'number' && b.slot >= 0) ? b.slot : null }));
+    slot: (typeof b.slot === 'number' && b.slot >= 0) ? b.slot : null,
+    deviceIds: Array.isArray(b.deviceIds) ? b.deviceIds.map(String) : [] }));
   ensureClosed();
   ensureProfiles();
 }
@@ -2609,33 +2610,44 @@ async function freezePlayer(i){
       swapSeats(i, last);
     }
   }catch(e){ toast('Сервер недоступен'); return; }
-  // устройство не отзываем: оно остаётся привязано к своему месту и просто «вне стола» (player >= seats),
-  // поэтому после «Вернуть» на то же место оно снова работает без приглашения
+  // устройство не отзываем: оно остаётся привязано к своему месту и просто «вне стола» (player >= seats);
+  // запоминаем его id — при возврате на другое место перепривяжем (если место то же, ничего не нужно)
+  let devIds = [];
+  try{
+    const dd = await (await fetch('/api/devices', {cache: 'no-store'})).json();
+    devIds = (dd.devices || []).filter(x => x.player === last).map(x => x.id);
+  }catch(e){}
   const p = state.profiles[last] || { photo: '', tg: '' };
-  state.bench.push({ name: state.names[last], photo: p.photo || '', tg: p.tg || '', slot: last });
+  state.bench.push({ name: state.names[last], photo: p.photo || '', tg: p.tg || '', slot: last, deviceIds: devIds });
   state.seats = last;
   normalizeState();
   save(); renderAll(); schedulePush();
   toast('❄ Заморожено: ' + escapeHtml(name) + ' — за столом ' + seats());
 }
 
-function unfreezePlayer(k){
+async function unfreezePlayer(k){
   if (!isHost()){ toast('Вернуть за стол может только ведущий'); return; }
   if (seats() >= MAX_SEATS){ toast('За столом уже максимум — ' + MAX_SEATS); return; }
   const b = state.bench[k];
   if (!b) return;
-  if (typeof b.slot === 'number' && b.slot !== seats()){
-    toast(escapeHtml(b.name || '') + ' занимал место ' + (b.slot + 1) + ' — сначала верните тех, кто ушёл позже');
-    return;
-  }
+  const newSlot = seats();
   state.bench.splice(k, 1);
-  state.seats = seats() + 1;
+  state.seats = newSlot + 1;
   state.names.push(b.name || ('Игрок ' + state.seats));
   state.profiles.push({ photo: b.photo || '', tg: b.tg || '' });
   state.cur.hands.push(blankHand());
   normalizeState();
   save(); renderAll(); schedulePush();
-  toast('Вернулся за стол: ' + escapeHtml(b.name || '') + ' — его устройство работает как раньше');
+  // устройство(-а) игрока переводим на его новое место (вернуть можно любого и в любом порядке)
+  const ids = Array.isArray(b.deviceIds) ? b.deviceIds : [];
+  if (ids.length && newSlot !== b.slot){
+    try{
+      const d = await postJson('/api/devices/reassign', { ids: ids, player: newSlot });
+      if (!d.ok){ toast('Вернулся за стол, но устройство перенести не вышло — пригласите его заново'); return; }
+    }catch(e){ toast('Вернулся за стол; сервер недоступен — устройство может не подключиться'); return; }
+  }
+  toast('Вернулся за стол: ' + escapeHtml(b.name || '') +
+    (ids.length ? ' — его устройство работает как раньше' : ' — устройство нужно пригласить заново'));
 }
 
 function renderBench(){
@@ -3386,6 +3398,11 @@ async function copyToClipboard(inp, btn, label){
 }
 
 function devName(d){
+  if (d.away){
+    const rp = (typeof d.real_player === 'number') ? d.real_player : d.player;
+    return (rp === null || rp === undefined || rp < 0) ? 'Вне стола'
+      : ((state.names[rp] || ('Игрок ' + (rp + 1))) + ' (вне стола)');
+  }
   return d.player === null ? 'Гость' : (state.names[d.player] || ('Игрок ' + (d.player + 1)));
 }
 
