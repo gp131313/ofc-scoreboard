@@ -134,6 +134,11 @@ button{font-family:inherit;}
 .photo-main:active{box-shadow:0 3px 0 #2b2f3a, 0 8px 16px rgba(0,0,0,.4); transform:translateY(6px);}
 .photo-manual{display:block;}
 .photo-stage.up .photo-manual{display:none;}
+/* кнопки под сценой съёмки: фонарик и отмена повторной съёмки */
+.photo-actions{display:none; gap:10px; justify-content:center; align-items:center; width:100%;}
+.photo-stage.live .photo-actions{display:flex;}
+.photo-stage.shoot .photo-manual{display:none;}
+.photo-stage:not(.shoot) #stage-cancel{display:none;}
 /* камера прямо на главном экране: под прозрачной кнопкой видно живой кадр */
 .photo-cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none;
   z-index:0; pointer-events:none; border-radius:inherit;}
@@ -315,26 +320,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .modal-box::-webkit-scrollbar{width:8px;}
 .modal-box::-webkit-scrollbar-thumb{background:#2c3748; border-radius:4px;}
 .modal-box::-webkit-scrollbar-track{background:transparent;}
-/* съёмка стола камерой браузера */
-.cam-wrap{background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; position:relative;}
-.cam-wrap video{width:100%; height:100%; object-fit:cover; display:block;}
-.cam-frame{position:absolute; inset:7%; border:2px solid rgba(255,255,255,.55); border-radius:14px; pointer-events:none;
-  box-shadow:0 0 0 2000px rgba(0,0,0,.28); transition:border-color .18s;}
-.cam-state{position:absolute; left:50%; top:10px; transform:translateX(-50%); background:rgba(10,14,20,.72);
-  border:1px solid rgba(255,255,255,.18); border-radius:999px; padding:5px 12px; font-size:12.5px; color:#e6edf7;
-  white-space:nowrap; pointer-events:none;}
-/* кнопка-подсказка поверх кадра: почти прозрачная, текст-инструкция */
-.cam-shot-ghost{position:absolute; left:50%; bottom:12px; transform:translateX(-50%); width:88%; max-width:88%;
-  padding:12px 16px; border-radius:14px; border:1.5px solid rgba(255,255,255,.38);
-  background:transparent; color:rgba(255,255,255,.92); font-size:14px; font-weight:600; line-height:1.3;
-  letter-spacing:.2px; text-align:center; cursor:pointer; opacity:.45; transition:opacity .2s, background .2s;
-  text-shadow:0 1px 3px rgba(0,0,0,.85), 0 0 8px rgba(0,0,0,.55); z-index:3;
-  -webkit-tap-highlight-color:transparent;}
-.cam-shot-ghost:not(:disabled){opacity:.95; background:rgba(12,18,28,.6); border-color:rgba(255,255,255,.75);
-  font-size:16px; font-weight:800; letter-spacing:.3px;}
-.cam-shot-ghost:not(:disabled):active{opacity:.92; background:rgba(12,18,28,.45);}
-.cam-shot-ghost:disabled{opacity:.22; cursor:default;}
-.cam-note{font-size:12.5px; color:var(--muted); margin:8px 0 10px; text-align:center;}
 /* правила игры */
 .rules-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start;}
 @media (max-width:900px){ .rules-grid{grid-template-columns:1fr;} }
@@ -360,7 +345,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   #who-btn{font-size:17px; padding:6px 8px; max-width:34vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .deck{gap:3px;}
   .card{width:40px; height:56px;}
-  .cam-shot-ghost{font-size:12.5px; padding:10px 12px; line-height:1.25;}
   .card .cr{font-size:12px;} .card .cs{font-size:9.5px;} .card .cm{font-size:1.7em; opacity:.3;}
   .slot-empty{width:40px; height:56px;}
   .ah-line .card.inline{max-width:36px;}
@@ -397,6 +381,10 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <div class="photo-stage big" id="photo-stage">
       <button class="btn photo-main" id="btn-photo"><video class="photo-cam" id="stage-video" autoplay playsinline muted></video><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub sub-grad">Наведи на расклады и нажми — сниму и распознаю</span><span class="photo-sub live-only" id="stage-state">Нажмите — сниму расклады и распознаю</span></button>
       <button class="btn small photo-manual" id="btn-photo-manual">или ввести карты вручную</button>
+      <div class="photo-actions" id="photo-actions">
+        <button class="btn small" id="stage-torch" style="display:none">Свет</button>
+        <button class="btn small" id="stage-cancel">Отмена</button>
+      </div>
     </div>
     <div id="fix-log"></div>
     <div id="fantasy-note"></div>
@@ -642,7 +630,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v66';
+const APP_VERSION = 'ofc-v67';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1264,7 +1252,7 @@ function setWho(w){
   $('login-overlay').classList.add('hidden');
   applyRole();
   syncState();
-  if (autocamPending){ autocamPending = false; setTimeout(openCamera, 300); }
+  if (autocamPending){ autocamPending = false; setTimeout(startShoot, 300); }
 }
 
 function applyRole(){
@@ -1587,10 +1575,26 @@ function updatePhotoStage(){
   const stage = $('photo-stage'), body = $('deal-body');
   if (!stage || !body) return;
   const anyCards = state.cur.hands.some(h => h.top.length + h.mid.length + h.bot.length > 0);
-  const up = anyCards || dealMode === 'input';
+  const up = !shootMode && (anyCards || dealMode === 'input');
   stage.classList.toggle('up', up);
   stage.classList.toggle('big', !up);
+  stage.classList.toggle('shoot', !!shootMode);
   if (up) stageCamStop(); else stageCamStart();
+}
+
+/* Один интерфейс съёмки на всё приложение — большая сцена на главном экране.
+   Повторная съёмка (карты уже есть) временно разворачивает её же: shootMode=true. */
+function startShoot(){
+  if (!camAvailable()){ openHttpPhotoHint(); return; }
+  if (document.hidden) return;
+  if (currentView !== 'deal') switchView('deal');
+  shootMode = true;
+  renderDeal();
+}
+function cancelShoot(){
+  shootMode = false;
+  stageCamStop();
+  renderDeal();
 }
 
 function renderFantasyNote(){
@@ -1749,7 +1753,7 @@ function renderDeck(){
 
 /* ───────────────────────── модальные окна ───────────────────────── */
 function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
-function closeModal(){ stopCamera(); $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; delete $('modal-box').dataset.kind; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
+function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; delete $('modal-box').dataset.kind; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
@@ -2800,15 +2804,7 @@ async function runRecognition(photo){
    getUserMedia — снимок уходит только в /api/recognize и не попадает в галерею телефона.
    Системная камера (input[capture]) на Android сохраняет кадр в память устройства,
    поэтому она осталась только запасным вариантом. */
-var camStream = null;
 var autocamPending = false;
-var camShotBusy = false;
-function stopCamera(){
-  if (camStream){
-    camStream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
-    camStream = null;
-  }
-}
 function camAvailable(){
   return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 }
@@ -2926,7 +2922,6 @@ function openSystemCamera(){
   $('file-photo').click();
 }
 function openFallbackPhoto(err){
-  stopCamera();
   const why = (err && err.name === 'NotAllowedError')
     ? 'Доступ к камере в браузере не разрешён.'
     : 'Камера в браузере сейчас недоступна.';
@@ -2936,94 +2931,9 @@ function openFallbackPhoto(err){
     '<button class="btn primary" id="cam-sys">Снять системной камерой</button></div>');
   $('cam-sys').onclick = openSystemCamera;
 }
-async function openCamera(){
-  if (!camAvailable()){ openHttpPhotoHint(); return; }
-  openModal('<h2>Съёмка стола</h2>' +
-    '<div class="cam-wrap"><video id="cam-video" autoplay playsinline muted></video>' +
-      '<div class="cam-frame" id="cam-frame"></div>' +
-      '<div class="cam-state" id="cam-state">Наведите кадр на расклады</div>' +
-      '<button class="cam-shot-ghost" id="cam-shot" disabled>Снять</button></div>' +
-    '<p class="cam-note">Наведите камеру на расклады и нажмите «Снять».<br>Снимок сразу уйдёт в распознавание и не останется в галерее.</p>' +
-    '<div class="footer-bar">' +
-      '<button class="btn" id="cam-cancel">Отмена</button>' +
-      '<button class="btn" id="cam-torch" style="display:none">Свет</button>' +
-    '</div>');
-  $('cam-cancel').onclick = () => closeModal();
-  const v = $('cam-video');
-  let stream;
-  try{
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 2160 } }
-    });
-  }catch(err){
-    console.warn('getUserMedia', err);
-    openFallbackPhoto(err);
-    return;
-  }
-  if (!$('cam-video')){ // окно успели закрыть, пока ждали разрешение
-    stream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
-    return;
-  }
-  camStream = stream;
-  icBroken = false;   // при новом включении камеры снова пробуем takePhoto
-  v.srcObject = camStream;
-  // автофокус и фонарик: только если камера их объявляет, иначе молча пропускаем
-  try{
-    const ctrack = camStream.getVideoTracks()[0];
-    const caps = (ctrack && ctrack.getCapabilities) ? ctrack.getCapabilities() : {};
-    if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0){
-      ctrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-    }
-    if (caps.torch && $('cam-torch')){
-      const tb = $('cam-torch');
-      tb.style.display = '';
-      let on = false;
-      tb.onclick = () => {
-        on = !on;
-        try{ ctrack.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); }catch(e){}
-        tb.classList.toggle('primary', on);
-      };
-    }
-  }catch(e){}
-  try{
-    if (!(v.readyState >= 2 && v.videoWidth)){
-      await new Promise((res, rej) => {
-        const t = setTimeout(() => rej(new Error('камера не ответила')), 8000);
-        v.onloadedmetadata = () => { clearTimeout(t); res(); };
-      });
-    }
-  }catch(err){
-    openFallbackPhoto(err);
-    return;
-  }
-  if (!$('cam-shot')) return;
-  const shot = $('cam-shot');
-  camShotBusy = false;
-  shot.disabled = false;
-  const takeShot = async () => {
-    if (camShotBusy && shot.disabled) return;
-    camShotBusy = true;
-    shot.disabled = true;
-    let photo;
-    try{
-      photo = await captureBest(v, camStream);
-    }catch(err){
-      camShotBusy = false;
-      shot.disabled = false;
-      toast('Не удалось снять кадр: ' + (err.message || err));
-      return;
-    }
-    closeModal(); // останавливает поток
-    lastRecognitionPhoto = photo;
-    await runRecognition(photo);
-  };
-  shot.onclick = takeShot;
-}
-
 /* Камера прямо на главном экране: под прозрачной кнопкой «Сфотографировать стол»
    видно живую картинку, снимок — только по нажатию кнопки. */
-var stageStream = null, stageBusy = false, stageStarting = false;
+var stageStream = null, stageBusy = false, stageStarting = false, shootMode = false;
 
 function stageCamStop(){
   if (stageStream){
@@ -3037,6 +2947,8 @@ function stageCamStop(){
   if (v) v.srcObject = null;
   const ss = $('stage-state');
   if (ss) ss.textContent = 'Нажмите — сниму расклады и распознаю';
+  const tb = $('stage-torch');
+  if (tb){ tb.style.display = 'none'; tb.classList.remove('primary'); tb.onclick = null; }
 }
 
 async function stageCamStart(){
@@ -3054,6 +2966,7 @@ async function stageCamStart(){
     });
   }catch(err){
     stageStarting = false;   // нет разрешения — остаётся градиентная кнопка, как раньше
+    if (shootMode){ shootMode = false; try{ renderDeal(); }catch(e){} openFallbackPhoto(err); }
     return;
   }
   stageStarting = false;
@@ -3070,6 +2983,17 @@ async function stageCamStart(){
     const caps = (tr && tr.getCapabilities) ? tr.getCapabilities() : {};
     if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0){
       tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    }
+    if (caps.torch && $('stage-torch')){
+      const tb = $('stage-torch');
+      tb.style.display = '';
+      tb.classList.remove('primary');
+      let on = false;
+      tb.onclick = () => {
+        on = !on;
+        try{ tr.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); }catch(e){}
+        tb.classList.toggle('primary', on);
+      };
     }
   }catch(e){}
   try{
@@ -3102,6 +3026,8 @@ async function stageTakeShot(){
     return;
   }
   stageBusy = false;
+  shootMode = false;
+  try{ renderDeal(); }catch(e){}   // вернуть обычный вид раздела (карты видны под окном распознавания)
   stageCamStop();
   lastRecognitionPhoto = photo;
   await runRecognition(photo);
@@ -3124,9 +3050,10 @@ async function openHttpPhotoHint(){
 }
 $('btn-photo').onclick = () => {
   if (stageStream){ stageTakeShot(); return; }
-  if (camAvailable()) openCamera();
+  if (camAvailable()) startShoot();
   else openHttpPhotoHint();
 };
+$('stage-cancel').onclick = cancelShoot;
 $('file-photo').onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
@@ -3196,7 +3123,7 @@ function switchView(v){
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();
   if (v === 'stats') renderStats();
-  if (v === 'deal') renderDeal(); else stageCamStop();
+  if (v === 'deal') renderDeal(); else { shootMode = false; stageCamStop(); }
   window.scrollTo({top:0});
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
@@ -3246,7 +3173,7 @@ if (/[?&]cam=1(&|$)/.test(location.search)){
   // пришли по ссылке «снять стол» с http-адреса — сразу открываем камеру
   autocamPending = true;
   try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){}
-  if (who && camAvailable()){ autocamPending = false; setTimeout(openCamera, 400); }
+  if (who && camAvailable()){ autocamPending = false; setTimeout(startShoot, 400); }
 }
 if (!who){ renderLogin(); $('login-overlay').classList.remove('hidden'); }
 syncState();
@@ -3283,7 +3210,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
         return;
       }
       if (srv === reloadedFor) return;
-      if (!$('modal').classList.contains('hidden')) return; // открыто окно (итоги, съёмка) — попробуем позже
+      if (stageStream || !$('modal').classList.contains('hidden')) return; // идёт съёмка или открыто окно — попробуем позже
       reloadedFor = srv;
       try{ sessionStorage.setItem('ofc_auto_reload_for', srv); }catch(e){}
       try{ const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); }catch(e){}
