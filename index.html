@@ -103,6 +103,7 @@ button{font-family:inherit;}
 .stbl th .thl{display:inline-block; white-space:normal; writing-mode:vertical-rl; transform:rotate(180deg); line-height:1.05; max-height:76px; letter-spacing:0; font-size:11.5px;}
 .stbl th:first-child{text-align:center;}
 .stbl td:first-child{text-align:left;}
+.stbl td.place{text-align:center; padding-left:2px; padding-right:2px;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
 .photo-stage{display:flex; flex-direction:column; align-items:center; gap:10px; position:sticky; top:0; z-index:40;
@@ -349,6 +350,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   .slot-empty{width:40px; height:56px;}
   .ah-line .card.inline{max-width:36px;}
   .ah-line .rlab{width:46px; font-size:8.5px;}
+  .stbl th, .stbl td{padding:6px 5px;}
 }
 </style>
 </head>
@@ -630,7 +632,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v67';
+const APP_VERSION = 'ofc-v68';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2157,34 +2159,24 @@ function renderStats(){
       agg[i].wins += pl.wins || 0;
     }
   });
-  h += '<div class="panel"><h2>Игроки</h2><div class="tbl-wrap"><table class="stbl"><thead><tr>' +
-    '<th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Победы в сериях</span></th>' +
-    '<th><span class="thl">Лучший раунд</span></th><th><span class="thl">Роялти</span></th><th><span class="thl">Фолы</span></th></tr></thead><tbody>';
-  agg.slice().sort((a, b) => b.total - a.total).forEach(a => {
-    h += '<tr><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
-      '<td class="num">' + a.series + '</td>' +
-      '<td class="num">' + a.rounds + '</td>' +
-      '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
-      '<td class="num">' + a.wins + '</td>' +
-      '<td class="num">' + (a.best === null ? '—' : (a.best > 0 ? '+' + a.best : a.best)) + '</td>' +
-      '<td class="num">' + a.royal + '</td>' +
-      '<td class="num">' + a.fouls + '</td></tr>';
-  });
-  h += '</tbody></table></div></div>';
-
-  // ── Рейтинг за серию
+  // ── Игроки (место — по победам в сериях, при равенстве по очкам)
   const rankBy = (arr, cmp) => arr.map(a => 1 + arr.filter(b => cmp(b, a)).length);
   const fmtWins = w => Number.isInteger(w) ? String(w) : w.toFixed(1);
   const ratedS = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
-  h += '<div class="panel"><h2>Рейтинг за серию</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
-    '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Победы в сериях</span></th>' +
-    '<th><span class="thl">Серий</span></th><th><span class="thl">Очки всего</span></th></tr></thead><tbody>';
+  h += '<div class="panel"><h2>Игроки</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
+    '<div class="tbl-wrap"><table class="stbl"><thead><tr>' +
+    '<th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Победы в сериях</span></th>' +
+    '<th><span class="thl">Лучший раунд</span></th><th><span class="thl">Роялти</span></th><th><span class="thl">Фолы</span></th></tr></thead><tbody>';
   ratedS.forEach((a, k) => {
-    h += '<tr><td>' + medalFor(serPlace[k]) + '</td><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
-      '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
+    h += '<tr><td class="place">' + medalFor(serPlace[k]) + '</td><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
-      '<td class="num">' + (a.total > 0 ? '+' : '') + a.total + '</td></tr>';
+      '<td class="num">' + a.rounds + '</td>' +
+      '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
+      '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
+      '<td class="num">' + (a.best === null ? '—' : (a.best > 0 ? '+' + a.best : a.best)) + '</td>' +
+      '<td class="num">' + a.royal + '</td>' +
+      '<td class="num">' + a.fouls + '</td></tr>';
   });
   h += '</tbody></table></div></div>';
 
