@@ -56,7 +56,7 @@ body{min-height:100vh; padding-bottom:env(safe-area-inset-bottom);}
 .menu-close{width:44px; height:44px; border-radius:50%; border:1px solid rgba(255,255,255,.12);
   background:rgba(255,255,255,.05); color:#c8d2e0; font-size:16px; line-height:1; cursor:pointer;}
 .menu-close:active{filter:brightness(1.4);}
-.menu-ver{margin-left:8px; font-style:normal; font-size:11px; font-weight:600; letter-spacing:.02em; text-transform:none; color:#6f7c8f; white-space:nowrap;}
+.menu-ver{align-self:flex-end; margin:0 2px; font-style:normal; font-size:11px; font-weight:600; letter-spacing:.02em; color:#6f7c8f; white-space:nowrap;}
 .tab{width:100%; display:flex; align-items:center; gap:11px; padding:14px 15px; border-radius:15px;
   border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.035); color:var(--txt); cursor:pointer;
   font-size:19px; font-weight:700; text-align:left; white-space:nowrap;
@@ -366,13 +366,14 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
 <div class="tabs" id="tabs-menu" role="dialog" aria-label="Разделы">
   <div class="menu-sheet">
-    <div class="menu-head"><span class="menu-title">Разделы<i class="menu-ver" id="menu-ver"></i></span><button class="menu-close" id="menu-close" aria-label="Закрыть">✕</button></div>
+    <div class="menu-head"><span class="menu-title">Разделы</span><button class="menu-close" id="menu-close" aria-label="Закрыть">✕</button></div>
     <button class="tab on" data-view="deal" style="--i:0"><i class="dot" style="background:#4dabf7"></i>Раздача</button>
     <button class="tab" data-view="series" style="--i:1"><i class="dot" style="background:#ffd43b"></i>Серия</button>
     <button class="tab" data-view="players" style="--i:2"><i class="dot" style="background:#69db7c"></i>Игроки</button>
     <button class="tab" data-view="stats" style="--i:3"><i class="dot" style="background:#da77f2"></i>Статистика</button>
     <button class="tab" data-view="rules" style="--i:4"><i class="dot" style="background:#ff8787"></i>Правила</button>
     <button class="tab" data-view="connect" style="--i:5"><i class="dot" style="background:#63e6be"></i>Подключить</button>
+    <i class="menu-ver" id="menu-ver"></i>
   </div>
 </div>
 
@@ -632,7 +633,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v69';
+const APP_VERSION = 'ofc-v70';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
