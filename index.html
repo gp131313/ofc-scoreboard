@@ -714,7 +714,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v92';
+const APP_VERSION = 'ofc-v93';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2140,7 +2140,7 @@ function renderDeck(){
 
 /* ───────────────────────── модальные окна ───────────────────────── */
 function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
-function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; delete $('modal-box').dataset.kind; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
+function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; delete $('modal-box').dataset.kind; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} try{ window.dispatchEvent(new Event('ofc-check-version')); }catch(e){} }
 $('modal').addEventListener('click', e => {
   if (e.target.id !== 'modal') return;
   // клик мимо окна результата = «Закрыть»: рубеж 50 очков тоже проверяем
@@ -4091,6 +4091,8 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   }
   setInterval(checkAppVersion, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
+  // окно закрыли — сразу проверяем, не вышла ли новая версия (раньше проверка откладывалась из-за открытого окна)
+  window.addEventListener('ofc-check-version', () => setTimeout(checkAppVersion, 400));
   window.addEventListener('online', checkAppVersion);
 })();
 </script>
