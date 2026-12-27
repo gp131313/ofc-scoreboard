@@ -621,7 +621,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v71';
+const APP_VERSION = 'ofc-v72';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2145,6 +2145,7 @@ function renderStats(){
       agg[i].royal += pl.royal || 0;
       agg[i].fouls += pl.fouls || 0;
       if (pl.best != null) agg[i].best = agg[i].best === null ? pl.best : Math.max(agg[i].best, pl.best);
+      agg[i].bs = agg[i].bs === null ? (x.totals[i] || 0) : Math.max(agg[i].bs, x.totals[i] || 0);
       agg[i].wins += pl.wins || 0;
     }
   });
@@ -2155,13 +2156,14 @@ function renderStats(){
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
   h += '<div class="panel"><h2>Игроки</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
     '<div class="tbl-wrap"><table class="stbl"><thead><tr>' +
-    '<th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Победы в сериях</span></th>' +
+    '<th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Лучшая серия</span></th><th><span class="thl">Победы в сериях</span></th>' +
     '<th><span class="thl">Лучший раунд</span></th><th><span class="thl">Роялти</span></th><th><span class="thl">Фолы</span></th></tr></thead><tbody>';
   ratedS.forEach((a, k) => {
     h += '<tr><td class="place">' + medalFor(serPlace[k]) + '</td><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + a.rounds + '</td>' +
       '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
+      '<td class="num">' + (a.bs === null ? '—' : (a.bs > 0 ? '+' + a.bs : a.bs)) + '</td>' +
       '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
       '<td class="num">' + (a.best === null ? '—' : (a.best > 0 ? '+' + a.best : a.best)) + '</td>' +
       '<td class="num">' + a.royal + '</td>' +
