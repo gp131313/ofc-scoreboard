@@ -91,9 +91,20 @@ button{font-family:inherit;}
 .line-title{font-size:14px; font-weight:700;}
 .line-combo{font-size:14px; font-weight:600; color:var(--txt);}
 .line-combo.pend{color:var(--accent);}
-.card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08);}
+.card.hl{outline:2px solid #ffd54a; outline-offset:1px; box-shadow:0 0 14px rgba(255,213,74,.75), inset 0 0 0 999px rgba(255,213,74,.08); animation:hlPulse 1.7s ease-in-out infinite;}
+@keyframes hlPulse{
+  0%,100%{outline-color:#ffd54a; box-shadow:0 0 8px rgba(255,213,74,.45), inset 0 0 0 999px rgba(255,213,74,.06);}
+  50%{outline-color:#fff1b0; box-shadow:0 0 20px rgba(255,213,74,.95), inset 0 0 0 999px rgba(255,213,74,.16);}
+}
 /* кикер: карта не из комбинации, но решающая при равных старших */
-.card.kick{outline:2px dashed #7fd4ff; outline-offset:1px; box-shadow:inset 0 0 0 999px rgba(127,212,255,.14);}
+.card.kick{outline:2px dashed #7fd4ff; outline-offset:1px; box-shadow:inset 0 0 0 999px rgba(127,212,255,.14); animation:kickPulse 2.1s ease-in-out infinite;}
+@keyframes kickPulse{
+  0%,100%{outline-color:#7fd4ff; box-shadow:inset 0 0 0 999px rgba(127,212,255,.10);}
+  50%{outline-color:#c9ecff; box-shadow:inset 0 0 0 999px rgba(127,212,255,.24), 0 0 10px rgba(127,212,255,.55);}
+}
+/* карты линии, не участвующие в комбинации и не решающие: блеклые */
+.card.dim{opacity:.42; filter:grayscale(.55) brightness(.88); box-shadow:none;}
+@media (prefers-reduced-motion: reduce){ .card.hl, .card.kick{animation:none;} }
 .ah-combo{font-size:12px; font-weight:600; color:var(--txt); flex:1 1 100%; margin-left:0;}
 .ah-combo.pend{color:var(--accent);}
 .tbl-wrap{overflow-x:auto;}
@@ -693,7 +704,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v87';
+const APP_VERSION = 'ofc-v88';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -953,6 +964,18 @@ function lineCombos(ln, cards){
   const sd = straightDrawHigh([...new Set(cards.map(cRankNum))]);
   if (sd !== null) return {name: 'стрит-дро', royal: 0, hl: cards.slice(), complete: false};
   return {name: '', royal: 0, hl: [], complete: false};
+}
+
+/* Классы карты в раскладе: карты комбинации/дро — .hl (пульсирующая подсветка),
+   решающий кикер — .kick, остальные карты линии — .dim (блеклые), когда в линии есть что выделить. */
+function inlineCardCls(c, le){
+  const isHl = le.hl.indexOf(c) >= 0;
+  const isKick = (le.kick || []).indexOf(c) >= 0;
+  let s = 'card inline' + (isRed(c) ? ' red' : '');
+  if (isHl) s += ' hl';
+  else if (isKick) s += ' kick';
+  else if (le.hl.length) s += ' dim';
+  return s;
 }
 
 function pairResult(A, B){
@@ -1800,8 +1823,7 @@ function renderAllHands(){
       row.appendChild(lab);
       const le = lineCombos(ln, h[ln]);
       orderCards(h[ln]).forEach(c => {
-        const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : '') +
-          ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
+        const b = el('button', inlineCardCls(c, le), cardHtml(c));
         b.onclick = (e) => {
           e.stopPropagation();
           if (!canEdit(i)) return;
@@ -1914,8 +1936,7 @@ function renderDeal(){
     const le = lineCombos(ln, h[ln]);
     const cardsSorted = orderCards(h[ln]);
     cardsSorted.forEach(c => {
-      const b = el('button', 'card inline' + (isRed(c) ? ' red' : '') + (le.hl.indexOf(c) >= 0 ? ' hl' : '') +
-        ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c));
+      const b = el('button', inlineCardCls(c, le), cardHtml(c));
       b.dataset.card = c;
       b.onclick = (e) => {
         e.stopPropagation();
@@ -2054,8 +2075,7 @@ function handCardHtml(i, h, score){
     const row = el('div', 'ah-line');
     row.appendChild(el('span', 'rlab', {top: 'верх', mid: 'средняя', bot: 'низ'}[ln]));
     orderCards(h[ln]).forEach(c => {
-      row.appendChild(el('span', 'card inline' + (isRed(c) ? ' red' : '') +
-        (le.hl.indexOf(c) >= 0 ? ' hl' : '') + ((le.kick || []).indexOf(c) >= 0 ? ' kick' : ''), cardHtml(c)));
+      row.appendChild(el('span', inlineCardCls(c, le), cardHtml(c)));
     });
     if (le.name){
       let txt = le.name + (le.kickNote ? ' · ' + le.kickNote : '');
