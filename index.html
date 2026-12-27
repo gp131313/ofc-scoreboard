@@ -648,7 +648,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v75';
+const APP_VERSION = 'ofc-v76';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1635,7 +1635,7 @@ function renderAllHands(){
     let badge = '<span class="muted">' + n + '/13</span>';
     if (ev.complete) badge = ev.valid ? '<span class="badge ok">роялти ' + ev.royal + '</span>'
                                        : '<span class="badge bad">ФОЛ</span>';
-    card.innerHTML = '<div class="ah-head"><b>' +
+    card.innerHTML = '<div class="ah-head"><b style="color:' + COLORS[i] + '">' +
       escapeHtml(state.names[i]) + '</b> ' + badge + (fantasyNow().includes(i) ? ' <span class="badge fz">фэнтези</span>' : '') + '</div>';
     ['top', 'mid', 'bot'].forEach(ln => {
       const row = el('div', 'ah-line');
@@ -1869,7 +1869,9 @@ function handCardHtml(i, h, score){
   const ev = evalHand(h);
   const card = el('div', 'ah-card ro c' + i);
   const head = el('div', 'ah-head');
-  head.appendChild(el('b', '', escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))));
+  const nmEl = el('b', '', escapeHtml(state.names[i] || ('Игрок ' + (i + 1))));
+  nmEl.style.color = COLORS[i];
+  head.appendChild(nmEl);
   if (ev.complete) head.appendChild(el('span', 'badge ' + (ev.valid ? 'ok' : 'bad'), ev.valid ? 'роялти ' + ev.royal : 'ФОЛ'));
   if (score != null) head.appendChild(el('span', 'badge ' + (score > 0 ? 'ok' : score < 0 ? 'bad' : ''),
     (score > 0 ? '+' : '') + score));
