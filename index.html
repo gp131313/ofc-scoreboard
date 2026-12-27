@@ -451,7 +451,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         <h2 style="margin:0;">Итоги серии</h2>
         <div class="row" style="gap:8px; align-items:center;">
           <span class="muted" id="series-count"></span>
-          <button class="btn small" id="btn-share">Переслать в Telegram</button>
         </div>
       </div>
       <table id="series-table"></table>
@@ -2066,7 +2065,7 @@ function closeSeries(skipConfirm){
       if (!r.ok || !d.ok) throw new Error(d.error || 'ошибка Telegram');
       return chat_id;
     })).then(sent => alert('Итог доставлен через Telegram: ' + sent.length + ' из ' + recipients.length + ' адресатов.'))
-      .catch(() => alert('Серия закрыта и сохранена. Не удалось подтвердить отправку всем адресатам; повторите через «Поделиться».'));
+      .catch(() => alert('Серия закрыта и сохранена. Не удалось подтвердить отправку в Telegram.'));
   }
 }
 
@@ -2543,26 +2542,6 @@ function resultsText(){
     lines.push(ranked);
   });
   return lines.join('\n');
-}
-
-async function shareResults(){
-  const text = resultsText();
-  const prof = (who && who.type === 'player') ? (ensureProfiles(), state.profiles[who.idx]) : null;
-  const tg = ((prof && prof.tg) || '').trim();
-  if (/^-?\d{5,}$/.test(tg)){
-    try{
-      const r = await fetch('/api/tg-send', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({chat_id: tg, text})});
-      const d = await r.json();
-      if (d.ok){ alert('Результаты отправлены в Telegram'); return; }
-      alert('Telegram: ' + (d.error || 'ошибка отправки — попробуем через «Поделиться»'));
-    }catch(e){ /* идём в шаринг */ }
-  }
-  if (navigator.share){
-    try{ await navigator.share({title: 'OFC — итоги серии', text}); return; }catch(e){ return; }
-  }
-  window.open('https://t.me/share/url?url=' + encodeURIComponent(location.origin + '/') +
-    '&text=' + encodeURIComponent(text), '_blank');
 }
 
 function renderHostBlock(){
