@@ -413,6 +413,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     </div>
     <div id="fix-log"></div>
     <div id="fantasy-note"></div>
+    <div id="dupe-note"></div>
 
     <div id="deal-body">
     <div id="deal-input">
@@ -692,7 +693,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v86';
+const APP_VERSION = 'ofc-v87';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1544,6 +1545,28 @@ function cardTotals(){ // сколько копий каждой карты ст
   state.cur.hands.forEach(h => ['top', 'mid', 'bot'].forEach(ln => h[ln].forEach(c => cnt.set(c, (cnt.get(c) || 0) + 1))));
   return cnt;
 }
+/* Дубли карт сверх лимита колоды. При 4 и меньше игроках колода одна (52 карты),
+   поэтому любая повторная карта — ошибка распознавания (или правки): возвращает
+   [{card, owners:[индексы игроков]}], у кого эта карта лежит. */
+function dupeList(hands){
+  const li = deckLimit();
+  const who = new Map();
+  (hands || []).forEach((h, i) => {
+    if (!h) return;
+    ['top', 'mid', 'bot'].forEach(ln => (h[ln] || []).forEach(c => {
+      if (!c || c === '??') return;
+      if (!who.has(c)) who.set(c, []);
+      who.get(c).push(i);
+    }));
+  });
+  const out = [];
+  who.forEach((owners, c) => { if (owners.length > li) out.push({card: c, owners: owners.slice()}); });
+  return out;
+}
+function dupeText(list){
+  return (list || []).map(d => cardText(d.card) + ' ×' + d.owners.length + ' (' +
+    d.owners.map(i => state.names[i] || ('Игрок ' + (i + 1))).join(', ') + ')').join('; ');
+}
 
 function chipStyle(i){
   const p = state.profiles && state.profiles[i];
@@ -1847,6 +1870,16 @@ function renderFantasyNote(){
     list.map(i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))).join(', ') +
     ' — эта раздача приходит им сразу 13 картами.</div>';
 }
+/* Дубли карт в текущей раздаче: при одной колоде (до 4 игроков) повтор карты
+   невозможен — значит, её прочитали неверно. */
+function renderDupeNote(){
+  const box = $('dupe-note');
+  if (!box) return;
+  const du = dupeList(state.cur.hands);
+  if (!du.length){ box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="err" style="margin-bottom:8px"><b>Дубли в колоде</b> (одна колода, 52 карты): ' +
+    escapeHtml(dupeText(du)) + ' — так быть не может: похоже на ошибку распознавания, проверьте расклады.</div>';
+}
 function renderDeal(){
   updatePhotoStage();
   const allView = dealMode === 'all';
@@ -1856,6 +1889,7 @@ function renderDeal(){
   if (mmb) mmb.textContent = dealMode === 'input' ? 'Все расклады' : 'Ручной ввод карт';
   renderFixLog();
   renderFantasyNote();
+  renderDupeNote();
   if (allView){
     renderAllHands();
     updateConfirmHint();
@@ -3074,6 +3108,7 @@ function showRecognized(d){
   if (d.warnings && d.warnings.length){
     html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
   }
+  html += '<div id="recog-dupes"></div>';
   html += '<div class="recog-grid">';
   players.forEach((p, i) => {
     const meNow = meTag;
@@ -3111,6 +3146,29 @@ function showRecognized(d){
     '<button class="btn primary" id="btn-apply-recog">Заполнить раздачу</button></div>';
   openModal(html);
   $('btn-recog-cancel').onclick = () => { rcSel = null; closeModal(); };
+  /* Проверка по колоде 52 карты: при 4 и меньше игроках колода одна, поэтому
+     распознанная карта не может уже лежать у другого игрока — такой дубль
+     значит, что модель прочитала карту неверно. */
+  const recogDupes = () => {
+    const picks = players.map((p, i) => {
+      if (meTag !== null) return (i === mineIdx) ? meTag : -1;
+      const s = $('recog-who-' + i);
+      return s ? parseInt(s.value, 10) : -1;
+    });
+    const hands = state.cur.hands.map(h => ({ top: (h.top || []).slice(), mid: (h.mid || []).slice(), bot: (h.bot || []).slice() }));
+    players.forEach((p, i) => {
+      if (picks[i] >= 0) hands[picks[i]] = { top: (p.top || []).slice(), mid: (p.mid || []).slice(), bot: (p.bot || []).slice() };
+    });
+    const du = dupeList(hands);
+    const box = $('recog-dupes');
+    if (box) box.innerHTML = du.length
+      ? '<div class="err" style="margin-bottom:8px"><b>Ошибка распознавания — дубли в колоде:</b> ' + escapeHtml(dupeText(du)) +
+        '. При одной колоде (52 карты) карта не может повторяться: переснимите расклад или поправьте карту после заполнения.</div>'
+      : '';
+    return du;
+  };
+  document.querySelectorAll('#modal select.recog-sel').forEach(s => { s.onchange = () => recogDupes(); });
+  recogDupes();
   const segBox = $('recog-order');
   if (segBox) segBox.querySelectorAll('button').forEach(b => {
     b.onclick = () => {
@@ -3136,6 +3194,8 @@ function showRecognized(d){
         return;
       }
     }
+    const du = recogDupes();
+    if (du.length && !confirm('Дубли в колоде: ' + dupeText(du) + '. Похоже, распознано неверно. Всё равно заполнить раздачу?')) return;
     let applied = 0;
     // не затираем чужие выложенные расклады молча: спрашиваем подтверждение
     const busy = [];
@@ -3178,7 +3238,22 @@ let lastRecognitionPhoto = null;
 async function runRecognition(photo){
   openModal('<h2>Распознаю расклады…</h2><p class="muted">Фото отправлено, модель читает карты. Обычно 5–10 секунд — не закрывайте окно.</p><div class="spinner"></div>');
   try {
-    const res = await fetch('/api/recognize', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
+    // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
+    // повтор такой карты в своём раскладе — ошибка чтения. Передаём их модели,
+    // чтобы она их не ставила, и распознаватель сам ловил такой дубль.
+    let takenQ = '';
+    if (who && who.type === 'player' && !isHost()){
+      const li = deckLimit();
+      const cnt = new Map();
+      state.cur.hands.forEach((h, i) => {
+        if (i === who.idx) return;
+        ['top', 'mid', 'bot'].forEach(ln => (h[ln] || []).forEach(c => cnt.set(c, (cnt.get(c) || 0) + 1)));
+      });
+      const list = [];
+      cnt.forEach((n, c) => { if (n >= li) list.push(c); });
+      if (list.length) takenQ = '?taken=' + encodeURIComponent(list.join(','));
+    }
+    const res = await fetch('/api/recognize' + takenQ, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
     const d = await res.json();
     if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
     rcSel = null;

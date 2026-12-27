@@ -263,8 +263,30 @@ def _bbox_pct(vals, model_w=None, model_h=None):
     return [round(v, 1) for v in vals]
 
 
-def _issues(pls, deck_limit):
-    """Индексы раскладов с '??' или с дублем карты сверх лимита колод."""
+def parse_taken(s):
+    """Список карт 'Kd,Ah,...' (уже выложены у других игроков) -> ['Kd', 'Ah'].
+    Повторы сохраняются: при двойной колоде карта может быть занята дважды."""
+    out = []
+    for part in re.split(r'[,\s;]+', (s or '').strip()):
+        if not part:
+            continue
+        c = norm_card(part)
+        if c != '??':
+            out.append(c)
+    return out
+
+
+def taken_hint(taken):
+    """Строка-подсказка для модели: этих карт в раскладе быть не может."""
+    if not taken:
+        return ''
+    return ('\nВ раскладе, который снимают, этих карт быть не может — они уже выложены '
+            'у других игроков (одна колода, 52 карты): ' + ', '.join(sorted(set(taken))))
+
+
+def _issues(pls, deck_limit, taken=None):
+    """Индексы раскладов с '??' или с дублем карты сверх лимита колод.
+    taken — карты, уже занятые другими игроками (повтор = ошибка чтения)."""
     copies, bad = {}, set()
     for i, pl in enumerate(pls):
         for c in pl['top'] + pl['mid'] + pl['bot']:
@@ -272,15 +294,18 @@ def _issues(pls, deck_limit):
                 bad.add(i)
                 continue
             copies.setdefault(c, []).append(i)
+    for c in (taken or []):
+        if c in copies:
+            copies[c].append(-1)
     for owners in copies.values():
         if len(owners) > deck_limit:
-            bad.update(owners)
+            bad.update(i for i in owners if i >= 0)
     return bad
 
 
-def _whole_players(im, temperature=0):
+def _whole_players(im, temperature=0, taken=None):
     """Один запрос: все расклады и все карты с координатами (P_WHOLE)."""
-    txt, c = ask([{'type': 'text', 'text': P_WHOLE}, img_block(im, 1200)],
+    txt, c = ask([{'type': 'text', 'text': P_WHOLE + taken_hint(taken)}, img_block(im, 1200)],
                  max_tokens=8000, temperature=temperature)
     obj = parse_json(txt)
     players = obj.get('players') if isinstance(obj, dict) else None
@@ -311,7 +336,9 @@ def _whole_players(im, temperature=0):
     return out, c
 
 
-def recognize(raw_jpeg):
+def recognize(raw_jpeg, taken=None):
+    """taken — карты, уже выложенные у других игроков: повтор такой карты
+    в этом раскладе = ошибка чтения (одна колода 52 карты)."""
     t0 = time.time()
     im = Image.open(io.BytesIO(raw_jpeg)).convert('RGB')
     # EXIF-поворот
@@ -327,7 +354,7 @@ def recognize(raw_jpeg):
     #    Вторая попытка — с temperature 0.35: чтение недетерминировано.
     for attempt in range(2):
         try:
-            pls, c = _whole_players(im, temperature=(0 if attempt == 0 else 0.35))
+            pls, c = _whole_players(im, temperature=(0 if attempt == 0 else 0.35), taken=taken)
         except Exception as e:
             log_event({'event': 'whole_error', 'attempt': attempt + 1,
                        'error': '%s: %s' % (type(e).__name__, e)})
@@ -344,19 +371,19 @@ def recognize(raw_jpeg):
             warnings.append('быстрый путь: не у всех раскладов 13 карт')
             continue
         deck_limit = 2 if len(result) > 4 else 1
-        if not _issues(result, deck_limit):
+        if not _issues(result, deck_limit, taken):
             return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'whole',
                     'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
 
     # 2) Фолбэк: bbox всех раскладов + кроп на каждого (pro-модель) — медленно, но проверено.
-    result, c2, w2 = _recognize_crops(im)
+    result, c2, w2 = _recognize_crops(im, taken=taken)
     cost += c2
     warnings += w2
     return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'crops',
             'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
 
 
-def _recognize_crops(im):
+def _recognize_crops(im, taken=None):
     """Старый путь: bbox всех раскладов (pro) + кроп на каждого + ретраи дублей."""
     W, H = im.size
     cost = 0.0
@@ -398,7 +425,7 @@ def _recognize_crops(im):
     def read_one(job):
         pos, vals, box = job
         crop = im.crop(box)
-        ct, c2 = ask([{'type': 'text', 'text': P_CARDS}, img_block(crop, 1400)], model=MODEL_PRO)
+        ct, c2 = ask([{'type': 'text', 'text': P_CARDS + taken_hint(taken)}, img_block(crop, 1400)], model=MODEL_PRO)
         warn = None
         try:
             lines = cards_to_lines(parse_cards_xy(ct))
@@ -428,7 +455,7 @@ def _recognize_crops(im):
     # сверх этого лимита (включая внутри одной руки) требует повторного чтения.
     deck_limit = 2 if len(result) > 4 else 1
 
-    bad = _issues(result, deck_limit)
+    bad = _issues(result, deck_limit, taken)
     if bad:
         def retry_one(i):
             ent = result[i]
@@ -441,7 +468,7 @@ def _recognize_crops(im):
                 return i, None, 0.0
             crop = im.crop(box)
             others = sorted({c for j, pl in enumerate(result) if j != i
-                             for c in pl['top'] + pl['mid'] + pl['bot'] if c != '??'})
+                             for c in pl['top'] + pl['mid'] + pl['bot'] if c != '??'} | set(taken or []))
             hint = P_CARDS + '\nУ других игроков уже есть карты: ' + ', '.join(others) + \
                 ' — этих карт в данной руке быть не может.'
             ct, c2 = ask([{'type': 'text', 'text': hint}, img_block(crop, 1400)],
@@ -460,10 +487,10 @@ def _recognize_crops(im):
                 continue
             trial = [dict(x) for x in result]
             trial[i].update(cand)
-            if len(_issues(trial, deck_limit)) < len(_issues(result, deck_limit)):
+            if len(_issues(trial, deck_limit, taken)) < len(_issues(result, deck_limit, taken)):
                 result[i].update(cand)
 
-    # проверки: дубли сверх доступных колод и '??'
+    # проверки: дубли сверх доступных колод (включая карты других игроков) и '??'
     seen = {}
     for i, pl in enumerate(result):
         allc = pl['top'] + pl['mid'] + pl['bot']
@@ -473,8 +500,11 @@ def _recognize_crops(im):
                 continue
             seen.setdefault(card, []).append(i)
     for card, owners in seen.items():
-        if len(owners) > deck_limit:
+        busy = owners + ([-1] * sum(1 for c in (taken or []) if c == card))
+        if len(busy) > deck_limit:
             positions = ', '.join(result[i]['position'] for i in owners)
+            if -1 in busy:
+                positions += ' (карта уже выложена у другого игрока)'
             warnings.append('дубль карты %s сверх лимита %d: %s' % (card, deck_limit, positions))
 
     return result, cost, warnings
@@ -1334,7 +1364,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n)
         t0 = time.time()
         try:
-            res = recognize(raw)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            taken = parse_taken((q.get('taken') or [''])[0])
+            res = recognize(raw, taken=taken)
         except Exception as e:
             log_event({'event': 'error', 'ip': self.client_address[0], 'bytes': len(raw),
                        'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})
@@ -1344,6 +1376,7 @@ class Handler(BaseHTTPRequestHandler):
                    'path': res.get('path'),
                    'players': len(res.get('players') or []),
                    'positions': [p.get('position') for p in (res.get('players') or [])],
+                   'taken': len(parse_taken((urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('taken') or [''])[0])),
                    'warnings': res.get('warnings') or [],
                    'seconds': res.get('seconds'), 'cost': res.get('cost'),
                    'wall': round(time.time() - t0, 1)})
