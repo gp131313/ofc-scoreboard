@@ -2095,13 +2095,13 @@ function renderStats(){
   h += '<div class="panel"><h2>Серии</h2><p class="muted" style="margin-top:0">Закрытых серий: ' + closedCount +
     (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
     ' · время в игре: ' + fmtDur(durAll) + '</p>';
-  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">№</span></th><th><span class="thl">Дата</span></th><th><span class="thl">Длит.</span></th><th><span class="thl">Раун.</span></th>' +
+  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">№</span></th><th><span class="thl">Дата</span></th><th><span class="thl">Время</span></th><th><span class="thl">Раундов</span></th>' +
     '<th><span class="thl">Победитель</span></th>' + names.map((n, i) => '<th><span class="thl" style="color:' + COLORS[i] + '">' + escapeHtml(n) + '</span></th>').join('') + '</tr></thead><tbody>';
   series.slice().reverse().forEach(x => {
     const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
     const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
     h += '<tr' + (x.id === 'cur' ? ' class="cur-row"' : '') + '>' +
-      '<td>' + (x.id === 'cur' ? 'тек.' : (x.no || '')) + '</td>' +
+      '<td>' + (x.id === 'cur' ? 'текущая' : (x.no || '')) + '</td>' +
       '<td>' + dateStr + '</td>' +
       '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
       '<td>' + x.rounds + '</td>' +
