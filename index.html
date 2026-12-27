@@ -289,6 +289,17 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   padding:10px 10px; font-size:14px; font-family:inherit; max-width:210px; min-height:44px;}
 .recog-line{font-size:16px; letter-spacing:.5px; line-height:1.7;}
 .recog-line .rlab{display:inline-block; width:74px; color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.3px; vertical-align:1px;}
+/* карта в окне распознавания — кнопка: тап открывает выбор правильной карты */
+.rc-c{font:inherit; letter-spacing:.5px; line-height:1.5; color:#e8edf5; background:rgba(120,170,255,.07);
+  border:1px solid transparent; border-bottom:2px dotted rgba(120,170,255,.6); border-radius:7px; padding:1px 6px 2px;
+  margin:0 1px; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;}
+.rc-c.red{color:#ff8a8a;}
+.rc-c.bad{color:#ff9d9d; border-bottom-color:rgba(255,120,120,.7);}
+.rc-c:active{background:rgba(120,170,255,.28);}
+.rc-pick-grid{display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;}
+.rc-pick-grid.ranks{grid-template-columns:repeat(auto-fit, minmax(64px, 1fr));}
+.rc-pick-btn{font-size:20px; padding:12px 6px; text-align:center;}
+.rc-pick-btn.red{color:#ff8a8a;}
 .qr-panel{text-align:center;}
 .qr-wrap{display:inline-block; background:#fff; padding:12px; border-radius:14px; margin:6px 0 12px;}
 .qr-wrap img{display:block; width:min(300px, 70vw); height:auto;}
@@ -703,7 +714,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v90';
+const APP_VERSION = 'ofc-v91';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3086,18 +3097,83 @@ function shrinkPhoto(file, maxSide, q){
   });
 }
 
-function rcCards(cards){
+let rcPlayers = null;    // расклады в окне распознавания (копия; правится тапом по карте)
+let rcD = null;          // последний ответ распознавания
+let rcPick = null;       // карта, которую сейчас меняем: {ri, ln, cur}
+
+function rcCards(cards, ri, ln){
   const list = (rcOrder === 'asc') ? ascCards(cards) : (cards || []).slice();
-  return list.map(c => {
-    if (!c || c === '??') return '<span style="color:#ff9d9d">??</span>';
+  return list.map((c, k) => {
+    const attrs = ' data-ri="' + ri + '" data-ln="' + ln + '" data-k="' + k + '"';
+    if (!c || c === '??') return '<button type="button" class="rc-c bad"' + attrs + '>?</button>';
     const r = c[0] === 'T' ? '10' : c[0];
-    return '<span style="color:' + (isRed(c) ? '#ff8a8a' : '#e8edf5') + '">' + r + SUITS[c[1]] + '</span>';
+    return '<button type="button" class="rc-c' + (isRed(c) ? ' red' : '') + '"' + attrs + '>' + r + SUITS[c[1]] + '</button>';
   }).join(' ');
 }
 
+/* Перерисовать окно распознавания, сохранив выбранные «кто» (ведущему). */
+function rcRedraw(){
+  const sel = {};
+  let n = 0;
+  document.querySelectorAll('#modal select.recog-sel').forEach((s, i) => { sel[i] = parseInt(s.value, 10); n++; });
+  if (n) rcSel = sel;
+  showRecognized(rcD);
+}
+
+/* Тап по карте в окне распознавания: заменить на правильную (шаг 1 — масть). */
+function rcEditCard(ri, ln, k){
+  const p = rcPlayers[ri];
+  const list = (rcOrder === 'asc') ? ascCards(p[ln]) : (p[ln] || []);
+  const cur = list[k];
+  if (!cur) return;
+  rcPick = { ri: ri, ln: ln, cur: cur };
+  rcPickSuit();
+}
+
+function rcPickSuit(){
+  const cur = rcPick ? rcPick.cur : '';
+  const curTxt = (cur && cur !== '??') ? ((cur[0] === 'T' ? '10' : cur[0]) + SUITS[cur[1]]) : '?';
+  let h = '<h2>Замена карты: ' + escapeHtml(curTxt) + '</h2>';
+  h += '<p class="muted" style="margin-bottom:10px">Выберите масть:</p><div class="rc-pick-grid">';
+  ['s', 'h', 'd', 'c'].forEach(s => {
+    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[s] ? ' red' : '') + '" data-s="' + s + '">' + SUITS[s] + '</button>';
+  });
+  h += '</div><div class="row modal-actions"><button class="btn" id="rc-pick-cancel">Назад</button></div>';
+  openModal(h);
+  document.querySelectorAll('.rc-pick-btn[data-s]').forEach(b => b.onclick = () => rcPickRank(b.dataset.s));
+  $('rc-pick-cancel').onclick = () => rcRedraw();
+}
+
+function rcPickRank(suit){
+  const ranks = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
+  let h = '<h2>Замена карты</h2><p class="muted" style="margin-bottom:10px">Выберите ранг, масть ' +
+    '<b class="' + (RED_SUITS[suit] ? 'red' : '') + '">' + SUITS[suit] + '</b>:</p><div class="rc-pick-grid ranks">';
+  ranks.forEach(r => {
+    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[suit] ? ' red' : '') + '" data-r="' + r + '">' +
+      (r === 'T' ? '10' : r) + SUITS[suit] + '</button>';
+  });
+  h += '</div><div class="row modal-actions"><button class="btn" id="rc-pick-back">Назад</button></div>';
+  openModal(h);
+  document.querySelectorAll('.rc-pick-btn[data-r]').forEach(b => b.onclick = () => rcApplyPick(b.dataset.r + suit));
+  $('rc-pick-back').onclick = () => rcPickSuit();
+}
+
+function rcApplyPick(card){
+  if (!rcPick) return;
+  const arr = rcPlayers[rcPick.ri][rcPick.ln] || [];
+  const at = arr.indexOf(rcPick.cur);
+  if (at >= 0) arr[at] = card;
+  else arr.push(card);
+  rcPick = null;
+  rcRedraw();
+}
+
 function showRecognized(d){
-  const players = d.players || [];
+  rcD = d;
+  if (!rcPlayers) rcPlayers = JSON.parse(JSON.stringify(d.players || []));
+  const players = rcPlayers;
   if (!players.length){
+    rcPlayers = null;
     openModal('<h2>Ничего не распознано</h2><p class="muted">Модель не нашла расклады на фото. Сфотографируйте стол сверху, чтобы все 4 расклада были в кадре.</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
     return;
@@ -3132,6 +3208,8 @@ function showRecognized(d){
       + d.suit_fixes.map(x => escapeHtml(x.from) + ' → ' + escapeHtml(x.to)).join(', ') + '</div>';
   }
   html += '<div id="recog-dupes"></div>';
+  html += '<p class="muted" style="margin:-2px 0 10px;font-size:13px">Карта распознана неверно? Нажмите на неё — выберите правильную. ' +
+    'После «Заполнить» любую карту тоже можно убрать тапом и поставить из колоды.</p>';
   html += '<div class="recog-grid">';
   players.forEach((p, i) => {
     const meNow = meTag;
@@ -3155,9 +3233,9 @@ function showRecognized(d){
     // игрок не выбирает: он фотографирует свой расклад; список игроков — только у ведущего
     html += (meNow !== null ? '' : '<select class="recog-sel" id="recog-who-' + i + '">' + opts + '</select>') + '</div>';
     html += '<div class="recog-line" style="margin-top:6px">' +
-      '<div><span class="rlab">верх</span>' + rcCards(p.top) + '</div>' +
-      '<div><span class="rlab">средняя</span>' + rcCards(p.mid) + '</div>' +
-      '<div><span class="rlab">низ</span>' + rcCards(p.bot) + '</div></div>';
+      '<div><span class="rlab">верх</span>' + rcCards(p.top, i, 'top') + '</div>' +
+      '<div><span class="rlab">средняя</span>' + rcCards(p.mid, i, 'mid') + '</div>' +
+      '<div><span class="rlab">низ</span>' + rcCards(p.bot, i, 'bot') + '</div></div>';
     html += '</div>';
   });
   html += '</div>';
@@ -3168,7 +3246,11 @@ function showRecognized(d){
   html += '<div class="row modal-actions"><button class="btn" id="btn-recog-cancel">Отмена</button>' +
     '<button class="btn primary" id="btn-apply-recog">Заполнить раздачу</button></div>';
   openModal(html);
-  $('btn-recog-cancel').onclick = () => { rcSel = null; closeModal(); };
+  $('btn-recog-cancel').onclick = () => { rcSel = null; rcPlayers = null; closeModal(); };
+  // тап по карте в окне распознавания — сразу заменить её на правильную
+  document.querySelectorAll('#modal .rc-c').forEach(b => {
+    b.onclick = () => rcEditCard(parseInt(b.dataset.ri, 10), b.dataset.ln, parseInt(b.dataset.k, 10));
+  });
   /* Проверка по колоде 52 карты: при 4 и меньше игроках колода одна, поэтому
      распознанная карта не может уже лежать у другого игрока — такой дубль
      значит, что модель прочитала карту неверно. */
@@ -3186,7 +3268,7 @@ function showRecognized(d){
     const box = $('recog-dupes');
     if (box) box.innerHTML = du.length
       ? '<div class="err" style="margin-bottom:8px"><b>Ошибка распознавания — дубли в колоде:</b> ' + escapeHtml(dupeText(du)) +
-        '. При одной колоде (52 карты) карта не может повторяться: переснимите расклад или поправьте карту после заполнения.</div>'
+        '. При одной колоде (52 карты) карта не может повторяться: нажмите на неверную карту прямо здесь и выберите правильную, или переснимите расклад.'
       : '';
     return du;
   };
@@ -3250,6 +3332,7 @@ function showRecognized(d){
     noteGameStart();
     dealMode = 'all';
     rcSel = null;
+    rcPlayers = null;
     save(); closeModal(); switchView('deal'); renderDeal();
     toast('Проверьте свои карты: если всё верно, ничего нажимать не нужно — раздача считается, когда расклады выложены у всех.');
     window.scrollTo({top:0});
@@ -3280,6 +3363,7 @@ async function runRecognition(photo){
     const d = await res.json();
     if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
     rcSel = null;
+    rcPlayers = null;
     showRecognized(d);
   } catch (err) {
     openModal('<h2>Не получилось распознать</h2><div class="err">' + escapeHtml(err.message || String(err)) +
