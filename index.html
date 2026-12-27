@@ -501,6 +501,13 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       </div>
       <input type="file" id="file-import" accept="application/json" class="hidden">
       <p class="muted" style="margin-bottom:0;">Общая серия хранится на сервере — устройства синхронизируются сами. Экспорт — резервная копия серии в файл.</p>
+      <div style="margin-top:14px;">
+        <label class="muted" for="tg-target" style="display:block; margin-bottom:6px;">Куда пересылать итоги (Telegram chat id)</label>
+        <div class="row" style="gap:8px; align-items:center;">
+          <input class="inp text" id="tg-target" inputmode="numeric" placeholder="числовой chat id, например -100…" style="max-width:320px;">
+          <span class="muted" id="tg-note"></span>
+        </div>
+      </div>
     </div>
     <div class="panel">
       <h2>Правила счёта</h2>
@@ -1030,6 +1037,21 @@ let state = {
 };
 
 // приводит state к согласованному виду: seats 2..8, массивы игроков одной длины
+/* Куда уходит итог серии при закрытии: числовой chat id Telegram (по умолчанию — группа «Генераловы»). */
+const TG_TARGET_DEFAULT = '-1001686371677';
+function tgTarget(){ return typeof state.tgChat === 'string' ? state.tgChat.trim() : ''; }
+function tgTargetValid(){ return /^-?\d{5,}$/.test(tgTarget()); }
+function renderTgTarget(){
+  const inp = $('tg-target'), note = $('tg-note');
+  if (!inp) return;
+  if (document.activeElement !== inp) inp.value = state.tgChat || '';
+  inp.disabled = !isHost();
+  if (note) note.textContent = !isHost() ? 'Менять может только ведущий.'
+    : !tgTarget() ? 'Пусто — итоги в Telegram не отправляются.'
+    : !tgTargetValid() ? 'Нужен числовой chat id (например, -100…).'
+    : 'Итог уходит сюда при закрытии серии.';
+}
+
 function normalizeState(){
   let n = parseInt(state.seats, 10);
   if (!(n >= MIN_SEATS && n <= MAX_SEATS)) n = Array.isArray(state.names) ? state.names.length : 4;
@@ -1054,6 +1076,8 @@ function normalizeState(){
   if (!state.cur.line) state.cur.line = 'top';
   if (state.cur.active == null || state.cur.active < 0 || state.cur.active >= n) state.cur.active = 0;
   if (!Array.isArray(state.deals)) state.deals = [];
+  if (typeof state.tgChat !== 'string') state.tgChat = TG_TARGET_DEFAULT;
+  state.tgChat = state.tgChat.trim();
   if (state.host === undefined) state.host = null;
   if (state.host != null && (state.host < 0 || state.host >= n)) state.host = null;
   if (state.startedAt === undefined) state.startedAt = null;
@@ -2043,7 +2067,7 @@ function closeSeries(skipConfirm){
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
   if (skipConfirm !== true && !confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
   const text = resultsText();
-  const recipients = ['-1001686371677'];
+  const recipients = tgTargetValid() ? [tgTarget()] : [];
   ensureClosed();
   const rec = buildSeriesRecord(deals, state.names, state.startedAt);
   rec.no = state.closed.length + 1;
@@ -2066,6 +2090,8 @@ function closeSeries(skipConfirm){
       return chat_id;
     })).then(sent => alert('Итог доставлен через Telegram: ' + sent.length + ' из ' + recipients.length + ' адресатов.'))
       .catch(() => alert('Серия закрыта и сохранена. Не удалось подтвердить отправку в Telegram.'));
+  } else if (tgTarget()){
+    alert('Серия закрыта и сохранена. Итоги не отправлены: в поле «Куда пересылать итоги» нужен числовой chat id.');
   }
 }
 
@@ -2407,6 +2433,17 @@ function renderPlayers(){
   }
   renderHostBlock();
   renderProfiles();
+  renderTgTarget();
+}
+
+function initTgTargetInput(){
+  const inp = $('tg-target');
+  if (!inp) return;
+  inp.oninput = () => {
+    state.tgChat = inp.value.trim();
+    save();
+    renderTgTarget();
+  };
 }
 
 function canEditProfile(i){
@@ -3211,6 +3248,7 @@ function renderAll(){
 
 /* ───────────────────────── запуск ───────────────────────── */
 load();
+initTgTargetInput();
 try{ who = JSON.parse(localStorage.getItem(WHO_KEY) || 'null'); }catch(e){ who = null; }
 if (who && who.type === 'player' && !(who.idx >= 0 && who.idx < seats())) who = null;
 if (who && who.type !== 'player' && who.type !== 'guest') who = null;
