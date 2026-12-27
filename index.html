@@ -388,8 +388,8 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <div class="menu-head"><span class="menu-title">Разделы</span><button class="menu-close" id="menu-close" aria-label="Закрыть">✕</button></div>
     <button class="tab on" data-view="deal" style="--i:0"><i class="dot" style="background:#4dabf7"></i>Раздача</button>
     <button class="tab" data-view="series" style="--i:1"><i class="dot" style="background:#ffd43b"></i>Серия</button>
-    <button class="tab" data-view="players" style="--i:2"><i class="dot" style="background:#69db7c"></i>Игроки</button>
-    <button class="tab" data-view="stats" style="--i:3"><i class="dot" style="background:#da77f2"></i>Статистика</button>
+    <button class="tab" data-view="stats" style="--i:2"><i class="dot" style="background:#da77f2"></i>Статистика</button>
+    <button class="tab" data-view="players" style="--i:3"><i class="dot" style="background:#69db7c"></i>Игроки</button>
     <button class="tab" data-view="rules" style="--i:4"><i class="dot" style="background:#ff8787"></i>Правила</button>
     <button class="tab" data-view="connect" style="--i:5"><i class="dot" style="background:#63e6be"></i>Подключить</button>
     <i class="menu-ver" id="menu-ver"></i>
@@ -689,7 +689,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v82';
+const APP_VERSION = 'ofc-v83';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
