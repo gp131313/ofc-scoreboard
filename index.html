@@ -166,7 +166,6 @@ button{font-family:inherit;}
 .prof-av{width:36px; height:36px; border-radius:50%; flex:0 0 auto; border:2px solid rgba(0,0,0,.35);}
 .prof-name{min-width:70px; font-weight:600;}
 .prof-btns{display:flex; gap:6px; min-width:160px;}
-.prof-tg{flex:1; min-width:160px; max-width:280px;}
 .time-sum{display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:12px; font-size:14px;}
 .time-sum b{color:var(--dim); font-weight:600; margin-right:4px;}
 .ts-bar{display:flex; gap:2px; height:28px; margin-top:12px;}
@@ -482,7 +481,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     </div>
     <div class="panel">
       <h2>Профили</h2>
-      <p class="muted" style="margin-top:0">Фото — аватар игрока. Telegram: укажите @ник (откроется окно пересылки) или числовой chat id — тогда результаты придут в личку от бота @gp_HomeAssistantBot.</p>
+      <p class="muted" style="margin-top:0">Фото — аватар игрока.</p>
       <div id="profiles-edit"></div>
     </div>
     <div class="panel">
@@ -1022,7 +1021,7 @@ let state = {
   deals: [],
   host: null,
   startedAt: null,
-  profiles: [{photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}, {photo: '', tg: ''}],
+  profiles: [{photo: ''}, {photo: ''}, {photo: ''}, {photo: ''}],
   closed: [],
   cur: {hands: blankHands(4), active: 0, line: 'top'},
 };
@@ -1122,7 +1121,10 @@ function ensureProfiles(){
   const old = Array.isArray(state.profiles) ? state.profiles : [];
   state.profiles = Array.from({length: seats()}, (_, i) => {
     const p = old[i] || {};
-    return {photo: typeof p.photo === 'string' ? p.photo : '', tg: typeof p.tg === 'string' ? p.tg : ''};
+    const out = {photo: typeof p.photo === 'string' ? p.photo : ''};
+    // legacy: поле tg больше не используется в UI — сохраняем как есть, чтобы не слать гостям 403 по protected-полю profiles
+    if (typeof p.tg === 'string' && p.tg) out.tg = p.tg;
+    return out;
   });
 }
 
@@ -2498,13 +2500,6 @@ function renderProfiles(){
       btns.appendChild(del);
     }
     row.appendChild(btns);
-    const tg = document.createElement('input');
-    tg.className = 'inp prof-tg';
-    tg.placeholder = 'Telegram: @ник или chat id';
-    tg.value = p.tg;
-    tg.readOnly = !can;
-    tg.oninput = () => { state.profiles[i].tg = tg.value.trim(); save(); };
-    row.appendChild(tg);
     box.appendChild(row);
   }
 }
