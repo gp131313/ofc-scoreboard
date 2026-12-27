@@ -628,6 +628,65 @@ def claim_device(player, label=''):
         return dict(dev), token
 
 
+# ── запасной вход по ПИН-коду (когда приглашение потерялось/истекло/не подошло) ──
+# ПИН задаётся CLI (`server.py pin 1313`), в ofc-devices.json лежит только sha256.
+# Введя ПИН, устройство выбирает игрока (или «гость») и становится активным.
+# После 5 неверных попыток с одного IP — пауза 60 с.
+PIN_FAILS = {}          # ip -> (fails, until)
+PIN_FAIL_MAX = 5
+PIN_FAIL_LOCK = 60
+
+
+def _pin_hash(pin):
+    return hashlib.sha256(('ofc-pin:' + str(pin)).encode()).hexdigest()
+
+
+def set_pin(pin):
+    with DEV_LOCK:
+        d = _dev_load()
+        d['pin_sha'] = _pin_hash(pin)
+        _dev_save(d)
+
+
+def pin_enabled():
+    try:
+        return bool(_dev_load().get('pin_sha'))
+    except Exception:
+        return False
+
+
+def pin_check(pin, ip=''):
+    """Проверка ПИН. Возвращает (ok, error_text, wait_seconds)."""
+    now = time.time()
+    fails, until = PIN_FAILS.get(ip, (0, 0))
+    if until and until > now:
+        return False, 'слишком много попыток — подождите %d с' % int(until - now + 1), int(until - now + 1)
+    if until:
+        fails, until = 0, 0
+    want = _dev_load().get('pin_sha') or ''
+    if not want:
+        return False, 'вход по ПИН-коду не настроен', 0
+    if secrets.compare_digest(_pin_hash(str(pin or '').strip()), want):
+        PIN_FAILS.pop(ip, None)
+        return True, None, 0
+    fails += 1
+    if fails >= PIN_FAIL_MAX:
+        PIN_FAILS.pop(ip, None)
+        PIN_FAILS[ip] = (0, now + PIN_FAIL_LOCK)
+        return False, 'неверный ПИН; пауза %d с' % PIN_FAIL_LOCK, PIN_FAIL_LOCK
+    PIN_FAILS[ip] = (fails, 0)
+    return False, 'неверный ПИН', 0
+
+
+def pin_login(player, label=''):
+    """Активное устройство, привязанное к выбранному игроку (player=None — гость)."""
+    with DEV_LOCK:
+        d = _dev_load()
+        dev, token = _add_device(d, player, label, 'active')
+        _dev_save(d)
+    return dict(dev), token
+
+
 def session_of(handler):
     """Устройство по cookie (или None, None)."""
     raw = handler.headers.get('Cookie') or ''
@@ -924,6 +983,7 @@ class Handler(BaseHTTPRequestHandler):
                     out['pending'] = True
                 else:
                     out['need_invite'] = True
+                out['pin_login'] = pin_enabled()
                 self._send(200, out)
                 return
             self._send(200, {'ok': True, 'player': dev.get('player'), 'label': dev.get('label') or '',
@@ -960,7 +1020,38 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {'ok': False, 'error': 'not found'})
 
     def do_POST(self):
-        # ── привязка устройств: приглашение, вход по коду, запрос на привязку ──
+        # ── привязка устройств: приглашение, вход по коду, запрос на привязку, ПИН ──
+        if self.path.startswith('/api/pin'):
+            body, err = self._json_body(64 * 1024)
+            if err:
+                self._send(400, {'ok': False, 'error': err})
+                return
+            ip = (self.client_address or ('',))[0]
+            ok, perr, wait = pin_check(body.get('pin'), ip)
+            if not ok:
+                self._send(403, {'ok': False, 'error': perr, 'wait': wait})
+                return
+            seats = _seats_now()
+            if 'player' not in body:
+                # первый шаг: список имён, чтобы клиент показал выбор «кто вы»
+                st = (load_shared_state().get('state') or {})
+                names = list(st.get('names') or [])
+                n = seats if isinstance(seats, int) else max(MIN_SEATS, min(len(names), MAX_SEATS))
+                self._send(200, {'ok': True, 'names': names[:n], 'seats': n, 'host': st.get('host')})
+                return
+            pl = body.get('player')
+            if pl is not None and (not isinstance(pl, int) or isinstance(pl, bool) or not (0 <= pl < MAX_SEATS)):
+                self._send(400, {'ok': False, 'error': 'player — 0..7 или null (гость)'})
+                return
+            if isinstance(pl, int) and seats is not None and pl >= seats:
+                self._send(400, {'ok': False, 'error': 'место %d не за столом (сейчас мест: %d)' % (pl, seats)})
+                return
+            dev, token = pin_login(pl, body.get('label') or '')
+            self._cookie(token)
+            self._send(200, {'ok': True, 'player': dev.get('player'), 'label': dev.get('label') or '',
+                             'id': dev.get('id'),
+                             'is_host': dev.get('player') is not None and _host_of_state() == dev.get('player')})
+            return
         if self.path.startswith('/api/invite/accept'):
             body, err = self._json_body(64 * 1024)
             if err:
@@ -1226,6 +1317,13 @@ def cli(argv):
         for x in public_devices():
             print('%-8s player=%-5s %-8s %s  %s' % (x['id'], x['player'], x['status'], x['label'],
                                                    time.strftime('%d.%m %H:%M', time.localtime(x['last']))))
+        return 0
+    if cmd == 'pin':
+        if len(argv) < 3 or not re.fullmatch(r'\d{4,12}', argv[2] or ''):
+            sys.stderr.write('ПИН: 4..12 цифр, например: pin 1313\n')
+            return 2
+        set_pin(argv[2])
+        print(json.dumps({'ok': True, 'pin_set': True}, ensure_ascii=False))
         return 0
     if cmd == 'invite':
         player, label, i = 0, '', 2

@@ -284,6 +284,13 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .login-player{display:flex; align-items:center; gap:8px; justify-content:flex-start; padding:12px 14px; font-size:15px;}
 .login-player .pchip{width:14px; height:14px; border-radius:50%; flex:0 0 auto; margin:0;}
 #btn-gate-refresh{width:100%;}
+.pin-box{margin:0 0 12px;}
+.pin-box.hidden{display:none;}
+.pin-row{display:flex; gap:8px;}
+.pin-row input{flex:1 1 auto; min-width:0; padding:10px 12px; border-radius:10px; border:1px solid var(--line);
+  background:var(--panel2); color:var(--txt); font-family:inherit; font-size:16px; letter-spacing:2px;}
+.pin-row .btn{flex:0 0 auto;}
+#pin-note{margin:6px 0 0; font-size:13px;}
 .seg{display:flex; gap:6px; margin-bottom:10px;}
 .seg button{flex:1; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel2);
   color:var(--dim); font-family:inherit; font-size:14px; cursor:pointer;}
@@ -657,6 +664,13 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <h2 id="gate-title">Нужно приглашение</h2>
     <p class="muted" id="gate-text">Это устройство ещё не привязано. Попросите ведущего нажать «Пригласить» в разделе «Подключить» — он покажет QR-код или пришлёт ссылку. Откройте её на этом устройстве.</p>
     <div id="login-buttons" class="login-buttons"></div>
+    <div id="pin-box" class="pin-box hidden">
+      <div class="pin-row">
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="ПИН-код">
+        <button class="btn" id="btn-pin">Войти</button>
+      </div>
+      <p class="muted" id="pin-note">Запасной вход по ПИН-коду, если приглашение не подошло.</p>
+    </div>
     <button class="btn" id="btn-gate-refresh">Проверить снова</button>
   </div>
 </div>
@@ -666,7 +680,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v79';
+const APP_VERSION = 'ofc-v80';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1294,9 +1308,69 @@ function gateShow(title, text){
   $('gate-title').textContent = title;
   $('gate-text').textContent = text;
   $('login-buttons').innerHTML = '';
+  pinBoxShow(pinLoginOk);
   $('login-overlay').classList.remove('hidden');
 }
 function gateHide(){ $('login-overlay').classList.add('hidden'); }
+/* ── запасной вход по ПИН-коду (сервер: POST /api/pin) ── */
+let pinLoginOk = false;   // на сервере задан ПИН
+let pinUsed = '';         // введённый ПИН — держим до выбора игрока
+function pinBoxShow(flag){
+  const b = $('pin-box');
+  if (!b) return;
+  b.classList.toggle('hidden', !flag);
+  if (flag && !$('login-buttons').children.length) $('pin-note').textContent = 'Запасной вход по ПИН-коду, если приглашение не подошло.';
+  if (!flag) $('login-buttons').innerHTML = '';
+}
+function pinPick(info){
+  const box = $('login-buttons');
+  box.innerHTML = '';
+  const n = info.seats || state.seats || 4;
+  for (let i = 0; i < n; i++){
+    const b = el('button', 'btn login-player');
+    b.innerHTML = '<span class="pchip" style="background:' + COLORS[i] + '"></span>' +
+      '<span style="color:' + COLORS[i] + '; font-weight:700">' +
+      escapeHtml((info.names && info.names[i]) || state.names[i] || ('Игрок ' + (i + 1))) + '</span>' +
+      (info.host === i ? '<span class="muted" style="margin-left:auto">ведущий</span>' : '');
+    b.onclick = () => pinLoginAs(i);
+    box.appendChild(b);
+  }
+  const g = el('button', 'btn login-player');
+  g.innerHTML = '<span class="pchip" style="background:#868e96"></span><span class="muted">Гость (только просмотр)</span>';
+  g.onclick = () => pinLoginAs(null);
+  box.appendChild(g);
+}
+async function pinLoginAs(player){
+  const note = $('pin-note');
+  note.textContent = 'Привязываю…';
+  let d = null;
+  try{
+    const r = await fetch('/api/pin', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ pin: pinUsed, player: player, label: deviceLabel() }) });
+    d = await r.json();
+  }catch(e){ d = null; }
+  if (!d || !d.ok){ note.textContent = (d && d.error) ? d.error : 'Не удалось войти по ПИН-коду'; return; }
+  pinUsed = '';
+  $('pin-input').value = '';
+  $('login-buttons').innerHTML = '';
+  adoptSession(d);
+}
+$('btn-pin').onclick = async () => {
+  const pin = ($('pin-input').value || '').trim();
+  const note = $('pin-note');
+  if (!/^\d{4,12}$/.test(pin)){ note.textContent = 'ПИН — 4..12 цифр'; return; }
+  note.textContent = 'Проверяю…';
+  let d = null;
+  try{
+    const r = await fetch('/api/pin', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ pin: pin }) });
+    d = await r.json();
+  }catch(e){ d = null; }
+  if (!d || !d.ok){ note.textContent = (d && d.error) ? d.error : 'Не удалось проверить ПИН-код'; return; }
+  pinUsed = pin;
+  note.textContent = 'Кто вы? Нажмите имя — устройство привяжется к нему.';
+  pinPick(d);
+};
 function deviceLabel(){
   const ua = navigator.userAgent || '';
   const m = ua.match(/(iPhone|iPad|Android|Windows|Macintosh|Linux)/);
@@ -1311,6 +1385,7 @@ function sessionWatch(){
       const r = await fetch('/api/session', {cache: 'no-store'});
       const d = await r.json();
       if (d.ok){ stopSessionWatch(); adoptSession(d); }
+      else pinLoginOk = !!d.pin_login;
     }catch(e){}
   }, 3000);
 }
@@ -1357,6 +1432,7 @@ async function initSession(){
     s = await r.json();
   }catch(e){ s = null; }
   if (s && s.ok){ adoptSession(s); return; }
+  pinLoginOk = !!(s && s.pin_login);
   if (s && s.away){
     gateShow('Вне стола', 'Ваше место за столом убрано (игрок заморожен). Когда ведущий вернёт вас за стол, приложение откроется само — или попросите у него новое приглашение.', []);
     sessionWatch();
