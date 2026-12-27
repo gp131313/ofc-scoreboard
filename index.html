@@ -451,6 +451,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         <h2 style="margin:0;">Итоги серии</h2>
         <div class="row" style="gap:8px; align-items:center;">
           <span class="muted" id="series-count"></span>
+          <button class="btn warn small hidden" id="btn-close-series">Закрыть серию (в архив)</button>
         </div>
       </div>
       <table id="series-table"></table>
@@ -494,7 +495,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <div class="panel">
       <h2>Серия</h2>
       <div class="row">
-        <button class="btn primary" id="btn-close-series">Закрыть серию (в архив)</button>
         <button class="btn" id="btn-export">Экспорт JSON</button>
         <button class="btn" id="btn-import">Импорт JSON</button>
         <button class="btn warn" id="btn-new-series">Новая серия (очистить)</button>
@@ -2056,7 +2056,7 @@ function closeSeries(skipConfirm){
   if (!isHost()){ toast('Закрыть серию может только ведущий.'); return; }
   const deals = state.deals || [];
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
-  if (skipConfirm !== true && !confirm('Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
+  if (skipConfirm !== true && !confirm('Вы уверены? Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
   const text = resultsText();
   const recipients = tgTargetValid() ? [tgTarget()] : [];
   ensureClosed();
