@@ -692,7 +692,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v85';
+const APP_VERSION = 'ofc-v86';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2043,8 +2043,10 @@ function resultHandHtml(i){ return handCardHtml(i, shownHands()[i], null); }
 function dealHandsHtml(d){
   if (!Array.isArray(d.hands)) return '';
   const sc = d.scores || [];
+  const order = Array.from({length: seats()}, (_, i) => i)
+    .sort((a, b) => ((sc[b] || 0) - (sc[a] || 0)) || (a - b));
   let h = '';
-  for (let i = 0; i < seats(); i++){
+  for (const i of order){
     const hand = d.hands[i];
     if (!hand || !(hand.top || hand.mid || hand.bot)) continue;
     const n = (hand.top || []).length + (hand.mid || []).length + (hand.bot || []).length;
@@ -2093,10 +2095,13 @@ function seriesSummaryHtml(){
 function showDealResult(autoScroll){
   const hands = shownHands();
   const r = calculateDeal(hands);
+  // порядок показа — от победителя раунда к проигравшему (при равенстве — по месту за столом)
+  const order = Array.from({length: seats()}, (_, i) => i)
+    .sort((a, b) => (r.scores[b] - r.scores[a]) || (a - b));
   let handsHtml = '';
-  for (let i = 0; i < seats(); i++) handsHtml += resultHandHtml(i);
+  for (const i of order) handsHtml += resultHandHtml(i);
   let rows = '';
-  for (let i = 0; i < seats(); i++){
+  for (const i of order){
     const ev = r.evs[i];
     const sc = r.scores[i];
     rows += '<tr><td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
