@@ -207,8 +207,10 @@ button{font-family:inherit;}
 .ls-pair.pending{opacity:.5;}
 .ls-pair.pending .ls-pair__si{font-weight:600; font-size:13px; color:var(--dim);}
 .slots{display:flex; gap:6px; flex-wrap:wrap; min-height:64px; align-items:center;}
-.slot-empty{width:46px; height:64px; border-radius:7px; border:2px dashed #3a475c; display:flex; align-items:center;
-  justify-content:center; color:#4a5a72; font-size:13px;}
+.slot-empty{width:46px; height:64px; border-radius:7px; border:2px dashed #4b5e7c; background:rgba(120,170,255,.05);
+  display:flex; align-items:center; justify-content:center; color:#7e91ad; font-size:22px; font-weight:600;
+  cursor:pointer; padding:0; touch-action:manipulation; -webkit-tap-highlight-color:transparent;}
+.slot-empty:active{background:rgba(120,170,255,.25); border-color:#7fa2d6;}
 /* карты */
 .card{position:relative; width:46px; height:64px; border-radius:7px; border:none; color:#18222e; font-weight:800;
   font-size:16px; display:flex; align-items:center; justify-content:center; line-height:1; cursor:pointer; padding:0;
@@ -714,7 +716,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v93';
+const APP_VERSION = 'ofc-v94';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1633,7 +1635,7 @@ function pickCardSuit(){
   const p = pkCtx;
   if (!p) return;
   let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
-  h += '<p class="muted" style="margin-bottom:10px">Какая карта должна стоять? Выберите масть:</p><div class="rc-pick-grid">';
+  h += '<p class="muted" style="margin-bottom:10px">' + (p.cur ? 'Какая карта должна стоять? Выберите масть:' : 'Выберите масть:') + '</p><div class="rc-pick-grid">';
   ['s', 'h', 'd', 'c'].forEach(s => {
     h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[s] ? ' red' : '') + '" data-s="' + s + '">' + SUITS[s] + '</button>';
   });
@@ -1688,7 +1690,8 @@ function fixLineHtml(f, withTarget){
     (withTarget ? ' <b>' + escapeHtml(state.names[f.target] || ('игрока ' + (f.target + 1))) + '</b>' : '') +
     ': ' + lineWord(f.line) + (f.action === 'edit'
       ? ' <b>' + cardText(f.card) + '</b> → <b>' + cardText(f.to) + '</b>'
-      : ' − <b>' + cardText(f.card) + '</b>') +
+      : (f.action === 'add' ? ' + <b>' + cardText(f.card) + '</b>'
+        : ' − <b>' + cardText(f.card) + '</b>')) +
     ' <span class="muted">' + fmtClock(f.ts) + '</span></div>';
 }
 
@@ -2039,7 +2042,21 @@ function renderDeal(){
       box.appendChild(b);
     });
     for (let k = h[ln].length; k < maxLen; k++){
-      box.appendChild(el('div', 'slot-empty', '·'));
+      // пустой слот — тоже кнопка: тап открывает выбор карты (масть → ранг)
+      const se = el('button', 'slot-empty', '+');
+      se.title = 'Добавить карту';
+      se.onclick = (e) => {
+        e.stopPropagation();
+        state.cur.line = ln;
+        pickCard(null, (nc) => {
+          h[ln].push(nc);
+          handsChanged();
+          pushFix({ target: state.cur.active, line: ln, card: nc, action: 'add' });
+          save(); renderDeal();
+          toast('Добавлено: ' + cardText(nc));
+        }, null, 'Новая карта · ' + lineWord(ln));
+      };
+      box.appendChild(se);
     }
     const comboEl = $('combo-' + ln);
     if (le.name){
