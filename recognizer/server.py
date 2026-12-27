@@ -9,11 +9,13 @@ HTTP-сервис (127.0.0.1:8101), вызывается из приложени
 Картинки режутся PIL'ом; внешний запрос — только к RouterAI (OpenAI-совместимый chat/completions).
 """
 import base64
+import hashlib
 import io
 import json
 import math
 import os
 import re
+import secrets
 import sys
 import socket
 import tempfile
@@ -32,7 +34,8 @@ BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.6-flash'                 # быстрая: всё фото одним запросом (~5 с)
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
 MAX_BODY = 16 * 1024 * 1024
-LOG_PATH = os.path.expanduser('~/.hermes/state/ofc-recognize.log')
+STATE_DIR = os.environ.get('OFC_STATE_DIR') or os.path.expanduser('~/.hermes/state')
+LOG_PATH = os.path.join(STATE_DIR, 'ofc-recognize.log')
 ASK_SEM = threading.Semaphore(4)   # одновременно к RouterAI — не больше 4 запросов
 ASK_ATTEMPTS = 3                   # повторы при сетевой ошибке/429/5xx
 
@@ -48,10 +51,14 @@ def log_event(rec):
         pass
 
 
-NAMES_PATH = os.path.expanduser('~/.hermes/state/ofc-names.json')
-STATE_PATH = os.path.expanduser('~/.hermes/state/ofc-state.json')
+NAMES_PATH = os.path.join(STATE_DIR, 'ofc-names.json')
+STATE_PATH = os.path.join(STATE_DIR, 'ofc-state.json')
+DEVICES_PATH = os.path.join(STATE_DIR, 'ofc-devices.json')
 STATE_LOCK = threading.Lock()
 NAMES_LOCK = threading.Lock()
+DEV_LOCK = threading.Lock()
+COOKIE_NAME = 'ofc_sess'
+INVITE_TTL = 30 * 60
 
 P_BBOX = """Фото стола для китайского покера (OFC). На фото 2–8 игроков, у каждого 13 карт в три линии (верх 3, средняя 5, нижняя 5).
 Найди всех игроков с раскладом и верни координаты прямоугольника, охватывающего все карты каждого игрока (все три линии).
@@ -523,13 +530,169 @@ def save_shared_state(obj):
     os.replace(tmp, STATE_PATH)
 
 
+
+# ───────────────────────── устройства и приглашения ─────────────────────────
+# Схема: сервер выдаёт устройству секретный токен в HttpOnly-cookie и помнит,
+# к какому игроку оно привязано. Клиент больше не сообщает «кто он» — личность
+# берётся из cookie. Новое устройство попадает внутрь только двумя путями:
+#   1) по одноразовой ссылке-приглашению от ведущего (POST /api/invite -> /#invite=CODE);
+#   2) по запросу на привязку (POST /api/claim) — ждёт подтверждения ведущего.
+# Приглашения, устройства и токены (только sha256) лежат в ofc-devices.json.
+
+
+def _dev_load():
+    try:
+        with open(DEVICES_PATH, encoding='utf-8') as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    if not isinstance(d.get('devices'), list):
+        d['devices'] = []
+    if not isinstance(d.get('invites'), list):
+        d['invites'] = []
+    return d
+
+
+def _dev_save(d):
+    os.makedirs(os.path.dirname(DEVICES_PATH), exist_ok=True)
+    tmp = DEVICES_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, DEVICES_PATH)
+
+
+def _th(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def _add_device(d, player, label='', status='active'):
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    dev = {'id': secrets.token_hex(4), 'th': _th(token), 'player': player,
+           'label': (label or '').strip()[:60], 'status': status, 'created': now, 'last': now}
+    d['devices'].append(dev)
+    return dev, token
+
+
+def create_invite(player, label=''):
+    """Одноразовое приглашение на игрока (player=None — «гость», только просмотр)."""
+    code = secrets.token_urlsafe(9)
+    now = int(time.time())
+    with DEV_LOCK:
+        d = _dev_load()
+        d['invites'] = [i for i in d['invites'] if not i.get('used') and i.get('exp', 0) > now]
+        d['invites'].append({'code': code, 'player': player, 'label': (label or '').strip()[:40],
+                             'exp': now + INVITE_TTL, 'created': now})
+        _dev_save(d)
+    base = _public_url() or ('http://%s:8100/' % (_lan_ip() or '127.0.0.1'))
+    return code, base.rstrip('/') + '/#invite=' + code
+
+
+def accept_invite(code, label=''):
+    """Гасит приглашение и создаёт активное устройство. Возвращает (dev, token, error)."""
+    code = (code or '').strip()
+    now = int(time.time())
+    with DEV_LOCK:
+        d = _dev_load()
+        inv = next((i for i in d['invites'] if i.get('code') == code), None)
+        if not inv:
+            return None, None, 'приглашение не найдено'
+        if inv.get('used'):
+            return None, None, 'приглашение уже использовано'
+        if inv.get('exp', 0) <= now:
+            return None, None, 'приглашение истекло — попросите новое'
+        inv['used'] = now
+        dev, token = _add_device(d, inv.get('player'), label or inv.get('label') or '', 'active')
+        _dev_save(d)
+        return dict(dev), token, None
+
+
+def claim_device(player, label=''):
+    """Запрос на привязку уже играющего устройства — ждёт подтверждения ведущего."""
+    now = int(time.time())
+    with DEV_LOCK:
+        d = _dev_load()
+        d['devices'] = [x for x in d['devices'] if not (x.get('status') == 'pending' and now - int(x.get('created') or 0) > 24 * 3600)]
+        dev, token = _add_device(d, player, label, 'pending')
+        _dev_save(d)
+        return dict(dev), token
+
+
+def session_of(handler):
+    """Устройство по cookie (или None, None)."""
+    raw = handler.headers.get('Cookie') or ''
+    tok = ''
+    for part in raw.split(';'):
+        k, _, v = part.strip().partition('=')
+        if k == COOKIE_NAME:
+            tok = v.strip()
+            break
+    if not tok:
+        return None, None
+    th = _th(tok)
+    with DEV_LOCK:
+        d = _dev_load()
+        dev = next((x for x in d['devices'] if x.get('th') == th), None)
+        if not dev:
+            return None, None
+        now = int(time.time())
+        if now - int(dev.get('last') or 0) > 300:
+            dev['last'] = now
+            try:
+                _dev_save(d)
+            except Exception:
+                pass
+        return dict(dev), tok
+
+
+def _host_of_state():
+    try:
+        st = load_shared_state().get('state') or {}
+    except Exception:
+        st = {}
+    h = st.get('host')
+    return h if isinstance(h, int) and not isinstance(h, bool) else None
+
+
+def auth(handler, need_host=False, allow_guest=True):
+    """Проверка прав. Возвращает (device, code, error_obj); code=0 — всё хорошо."""
+    dev, _ = session_of(handler)
+    if not dev:
+        return None, 401, {'ok': False, 'error': 'устройство не привязано — попросите ведущего пригласить', 'need_invite': True}
+    if dev.get('status') != 'active':
+        return None, 403, {'ok': False, 'error': 'устройство ожидает подтверждения ведущего', 'pending': True}
+    if not allow_guest and dev.get('player') is None:
+        return None, 403, {'ok': False, 'error': 'гость — только просмотр'}
+    if need_host and _host_of_state() != dev.get('player'):
+        return None, 403, {'ok': False, 'error': 'это может только ведущий'}
+    return dev, 0, None
+
+
+def public_devices(d=None):
+    d = d or _dev_load()
+    now = int(time.time())
+    out = []
+    for x in d.get('devices') or []:
+        out.append({'id': x.get('id'), 'player': x.get('player'), 'label': x.get('label') or '',
+                    'status': x.get('status') or 'active', 'created': x.get('created') or 0,
+                    'last': x.get('last') or 0})
+    out.sort(key=lambda x: (x['status'] != 'pending', x['created']))
+    return out
+
+
 MAX_SEATS = 8
 MIN_SEATS = 2
 
 
-def shared_state_post(body):
-    """Приём состояния от клиента с проверкой прав: игрок 0..7 меняет только свою руку, гость — чтение."""
-    who = body.get('who')
+def shared_state_post(body, dev):
+    """Приём состояния от клиента с проверкой прав: игрок 0..7 меняет только свою руку, гость — чтение.
+    Кто отправил — берётся из cookie-сессии устройства (dev), поле who в теле игнорируется."""
+    who = dev.get('player')
     new_state = body.get('state')
     rev = body.get('rev')
     if not isinstance(new_state, dict):
@@ -627,8 +790,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
+        for k, v in (getattr(self, '_extra_headers', None) or []):
+            self.send_header(k, v)
+        self._extra_headers = []
         self.end_headers()
         self.wfile.write(data)
+
+    def _cookie(self, token):
+        secure = (self.headers.get('X-Forwarded-Proto') or '').lower() == 'https'
+        c = '%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000' % (COOKIE_NAME, token)
+        if secure:
+            c += '; Secure'
+        self._extra_headers = [('Set-Cookie', c)]
+
+    def _json_body(self, limit=1024 * 1024):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n <= 0 or n > limit:
+            return None, 'плохое тело'
+        try:
+            body = json.loads(self.rfile.read(n).decode('utf-8'))
+        except Exception as e:
+            return None, 'не JSON: %s' % e
+        if not isinstance(body, dict):
+            return None, 'нужен JSON-объект'
+        return body, None
 
     def do_GET(self):
         if self.path.startswith('/api/health'):
@@ -639,9 +824,13 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self._send(400, {'ok': False, 'error': 'нет text'})
                 return
-            # если настроен публичный https-адрес — все QR ведут на него (ярлыки и гости)
+            # если настроен публичный https-адрес — все QR ведут на него (ярлыки и гости);
+            # raw=1 — отдать QR ровно на переданный текст (ссылки-приглашения)
+            q_raw = (q.get('raw') or [''])[0] == '1'
             pub = _public_url()
-            if pub:
+            if q_raw:
+                pass
+            elif pub:
                 text = pub
             elif '://127.0.0.1' in text or '://localhost' in text:
                 ip = _lan_ip()
@@ -666,10 +855,38 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
         elif self.path.startswith('/api/info'):
             self._send(200, {'ok': True, 'lan_ip': _lan_ip(), 'public_url': _public_url()})
+        elif self.path.startswith('/api/session'):
+            dev, code, err = auth(self)
+            if dev is None:
+                # 200 с флагами — клиенту так проще: нужна привязка / ждём подтверждения
+                out = {'ok': False, 'error': err.get('error')}
+                if err.get('pending'):
+                    out['pending'] = True
+                else:
+                    out['need_invite'] = True
+                self._send(200, out)
+                return
+            self._send(200, {'ok': True, 'player': dev.get('player'), 'label': dev.get('label') or '',
+                             'id': dev.get('id'),
+                             'is_host': dev.get('player') is not None and _host_of_state() == dev.get('player')})
+        elif self.path.startswith('/api/devices'):
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            self._send(200, {'ok': True, 'devices': public_devices(), 'me': dev.get('id')})
         elif self.path.startswith('/api/state'):
+            dev, code, err = auth(self)
+            if dev is None:
+                self._send(code, err)
+                return
             d = load_shared_state()
             self._send(200, {'ok': True, 'rev': d['rev'], 'state': d['state']})
         elif self.path.startswith('/api/names'):
+            dev, code, err = auth(self)
+            if dev is None:
+                self._send(code, err)
+                return
             names = None
             try:
                 with NAMES_LOCK, open(NAMES_PATH, encoding='utf-8') as f:
@@ -683,20 +900,106 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {'ok': False, 'error': 'not found'})
 
     def do_POST(self):
+        # ── привязка устройств: приглашение, вход по коду, запрос на привязку ──
+        if self.path.startswith('/api/invite/accept'):
+            body, err = self._json_body(64 * 1024)
+            if err:
+                self._send(400, {'ok': False, 'error': err})
+                return
+            dev, token, err = accept_invite(body.get('code'), body.get('label') or '')
+            if err:
+                self._send(404, {'ok': False, 'error': err})
+                return
+            self._cookie(token)
+            self._send(200, {'ok': True, 'player': dev.get('player'), 'label': dev.get('label') or '',
+                             'id': dev.get('id')})
+            return
+        if self.path.startswith('/api/claim'):
+            body, err = self._json_body(64 * 1024)
+            if err:
+                self._send(400, {'ok': False, 'error': err})
+                return
+            pl = body.get('player')
+            if not isinstance(pl, int) or isinstance(pl, bool) or not (0 <= pl < MAX_SEATS):
+                self._send(400, {'ok': False, 'error': 'player — 0..7'})
+                return
+            dev, token = claim_device(pl, body.get('label') or '')
+            self._cookie(token)
+            self._send(200, {'ok': True, 'pending': True, 'player': dev.get('player'), 'id': dev.get('id')})
+            return
+        if self.path.startswith('/api/invite'):
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            pl = body.get('player')
+            if pl is not None and (not isinstance(pl, int) or isinstance(pl, bool) or not (0 <= pl < MAX_SEATS)):
+                self._send(400, {'ok': False, 'error': 'player — 0..7 или null (гость)'})
+                return
+            code_v, url = create_invite(pl, body.get('label') or '')
+            self._send(200, {'ok': True, 'code': code_v, 'url': url, 'player': pl, 'ttl': INVITE_TTL})
+            return
+        if self.path.startswith('/api/devices/approve'):
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            did = str(body.get('id') or '')
+            with DEV_LOCK:
+                d = _dev_load()
+                found = next((x for x in d['devices'] if x.get('id') == did), None)
+                if not found:
+                    self._send(404, {'ok': False, 'error': 'устройство не найдено'})
+                    return
+                found['status'] = 'active'
+                _dev_save(d)
+            self._send(200, {'ok': True, 'devices': public_devices()})
+            return
+        if self.path.startswith('/api/devices/revoke'):
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            did = str(body.get('id') or '')
+            with DEV_LOCK:
+                d = _dev_load()
+                before = len(d['devices'])
+                d['devices'] = [x for x in d['devices'] if x.get('id') != did]
+                if len(d['devices']) == before:
+                    self._send(404, {'ok': False, 'error': 'устройство не найдено'})
+                    return
+                _dev_save(d)
+            self._send(200, {'ok': True, 'devices': public_devices()})
+            return
         if self.path.startswith('/api/state'):
-            n = int(self.headers.get('Content-Length') or 0)
-            if n <= 0 or n > 1024 * 1024:
-                self._send(400, {'ok': False, 'error': 'плохое тело'})
+            dev, code, err = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(code, err)
                 return
-            try:
-                body = json.loads(self.rfile.read(n).decode('utf-8'))
-            except Exception as e:
-                self._send(400, {'ok': False, 'error': 'не JSON: %s' % e})
+            body, e = self._json_body(1024 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
                 return
-            code, resp = shared_state_post(body)
+            code, resp = shared_state_post(body, dev)
             self._send(code, resp)
             return
         if self.path.startswith('/api/tg-send'):
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
             n = int(self.headers.get('Content-Length') or 0)
             if n <= 0 or n > 64 * 1024:
                 self._send(400, {'ok': False, 'error': 'плохое тело'})
@@ -725,6 +1028,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, {'ok': False, 'error': str(e)[:300]})
             return
         if self.path.startswith('/api/names'):
+            dev, dcode, derr = auth(self, need_host=True)
+            if dev is None:
+                self._send(dcode, derr)
+                return
             n = int(self.headers.get('Content-Length') or 0)
             if n <= 0 or n > 64 * 1024:
                 self._send(400, {'ok': False, 'error': 'плохое тело'})
@@ -749,6 +1056,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.path.startswith('/api/recognize'):
             self._send(404, {'ok': False, 'error': 'not found'})
+            return
+        dev, rcode, rerr = auth(self, allow_guest=False)
+        if dev is None:
+            self._send(rcode, rerr)
             return
         n = int(self.headers.get('Content-Length') or 0)
         if n <= 0 or n > MAX_BODY:
@@ -776,7 +1087,40 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write('%s - %s\n' % (time.strftime('%H:%M:%S'), fmt % args))
 
 
+def cli(argv):
+    """CLI без запуска сервера: ofc-recognizer invite [--player N|guest] [--label ТЕКСТ] | devices"""
+    cmd = argv[1]
+    if cmd == 'devices':
+        for x in public_devices():
+            print('%-8s player=%-5s %-8s %s  %s' % (x['id'], x['player'], x['status'], x['label'],
+                                                   time.strftime('%d.%m %H:%M', time.localtime(x['last']))))
+        return 0
+    if cmd == 'invite':
+        player, label, i = 0, '', 2
+        while i < len(argv):
+            if argv[i] == '--player' and i + 1 < len(argv):
+                v = argv[i + 1]
+                player = None if v in ('guest', 'гость', 'гость') else int(v)
+                i += 2
+            elif argv[i] == '--label' and i + 1 < len(argv):
+                label = argv[i + 1]
+                i += 2
+            else:
+                sys.stderr.write('неизвестный аргумент: %s\n' % argv[i])
+                return 2
+        if player is not None and not (0 <= player < MAX_SEATS):
+            sys.stderr.write('player — 0..7 или guest\n')
+            return 2
+        code, url = create_invite(player, label)
+        print(json.dumps({'ok': True, 'player': player, 'code': code, 'url': url, 'ttl': INVITE_TTL}, ensure_ascii=False))
+        return 0
+    sys.stderr.write('неизвестная команда: %s\n' % cmd)
+    return 2
+
+
 def main():
+    if len(sys.argv) > 1 and not sys.argv[1].isdigit():
+        sys.exit(cli(sys.argv))
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8101
     srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     print('ofc-recognizer listening on 127.0.0.1:%d (model %s)' % (port, MODEL), flush=True)

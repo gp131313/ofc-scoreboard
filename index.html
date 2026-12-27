@@ -265,6 +265,9 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .qr-wrap img{display:block; width:min(300px, 70vw); height:auto;}
 .qr-link-row{display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap;}
 .qr-link-row .inp{flex:1 1 240px; max-width:420px; text-align:left; font-size:14px; font-family:ui-monospace,monospace;}
+.dev-row{display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 0; border-top:1px solid rgba(255,255,255,.08);}
+.dev-row:first-child{border-top:none;}
+.dev-actions{margin-left:auto; display:flex; gap:6px;}
 .login-overlay{position:fixed; inset:0; background:rgba(5,8,12,.94); display:flex; align-items:center;
   justify-content:center; z-index:60; padding:16px;}
 .login-overlay.hidden{display:none;}
@@ -273,7 +276,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .login-buttons{display:grid; gap:8px; margin:12px 0;}
 .login-player{display:flex; align-items:center; gap:8px; justify-content:flex-start; padding:12px 14px; font-size:15px;}
 .login-player .pchip{width:14px; height:14px; border-radius:50%; flex:0 0 auto; margin:0;}
-#btn-login-guest{width:100%;}
+#btn-gate-refresh{width:100%;}
 .seg{display:flex; gap:6px; margin-bottom:10px;}
 .seg button{flex:1; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel2);
   color:var(--dim); font-family:inherit; font-size:14px; cursor:pointer;}
@@ -296,7 +299,6 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 @keyframes pubBadge{0%{transform:scale(.7); opacity:.4;} 60%{transform:scale(1.18);} 100%{transform:scale(1); opacity:1;}}
 @media (prefers-reduced-motion:reduce){ .ah-card.pub{animation:none;} }
 .ah-head{display:flex; align-items:center; gap:8px; margin-bottom:2px; font-size:13px;}
-.ah-head .pchip{width:12px; height:12px; border-radius:50%; flex:0 0 auto;}
 .ah-line{display:flex; align-items:center; gap:3px; flex-wrap:wrap; min-height:26px; margin-bottom:3px;}
 .ah-line .rlab{width:38px; flex:0 0 auto; font-size:9px; text-transform:uppercase; color:var(--dim); letter-spacing:.2px;}
 .ah-line .card.inline{min-width:0; flex:1 1 34px; width:auto; height:auto; aspect-ratio:42/58; max-width:42px;}
@@ -600,13 +602,32 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <section id="view-connect" class="hidden">
     <div class="panel qr-panel">
       <h2>Подключить своё устройство</h2>
-      <p class="muted" style="margin-top:0">Наведите камеру телефона на код — откроется этот дашборд. На телефоне выберите себя или «Гость».</p>
+      <p class="muted" style="margin-top:0">Адрес дашборда для ярлыка на планшете/телефоне. Новое устройство войдёт только по приглашению — выдаёт ведущий.</p>
       <div class="qr-wrap"><img id="qr-img" alt="QR-код ссылки на дашборд"></div>
       <div class="qr-link-row">
         <input id="qr-link" class="inp text" readonly>
         <button class="btn" id="btn-qr-copy">Скопировать</button>
       </div>
       <p class="muted" id="qr-note" style="margin-bottom:0"></p>
+    </div>
+    <div class="panel qr-panel hidden" id="invite-panel">
+      <h2>Приглашения</h2>
+      <p class="muted" style="margin-top:0">Новое устройство войдёт только по приглашению: выберите игрока, нажмите «Пригласить» и откройте полученную ссылку (или наведите камеру на QR) на новом устройстве. Ссылка одноразовая, живёт 30 минут.</p>
+      <div class="qr-link-row" style="justify-content:flex-start">
+        <select id="inv-player" class="inp text"></select>
+        <button class="btn" id="btn-invite">Пригласить</button>
+      </div>
+      <div id="inv-out" class="hidden">
+        <div class="qr-wrap"><img id="inv-qr" alt="QR-код приглашения"></div>
+        <div class="qr-link-row">
+          <input id="inv-link" class="inp text" readonly>
+          <button class="btn" id="btn-inv-copy">Скопировать</button>
+        </div>
+        <p class="muted" id="inv-note" style="margin-bottom:0"></p>
+      </div>
+      <h2 style="margin-top:18px">Устройства</h2>
+      <div id="dev-list"></div>
+      <p class="muted" id="dev-note" style="margin-bottom:0"></p>
     </div>
   </section>
 </main>
@@ -615,10 +636,10 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
 <div id="login-overlay" class="login-overlay hidden">
   <div class="login-box">
-    <h2>Кто вы?</h2>
-    <p class="muted">Выберите себя — менять карты можно только в своём раскладе. «Гость» — только просмотр.</p>
+    <h2 id="gate-title">Нужно приглашение</h2>
+    <p class="muted" id="gate-text">Это устройство ещё не привязано. Попросите ведущего нажать «Пригласить» в разделе «Подключить» — он покажет QR-код или пришлёт ссылку. Откройте её на этом устройстве.</p>
     <div id="login-buttons" class="login-buttons"></div>
-    <button class="btn" id="btn-login-guest">Войти как гость</button>
+    <button class="btn" id="btn-gate-refresh">Проверить снова</button>
   </div>
 </div>
 
@@ -627,7 +648,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v74';
+const APP_VERSION = 'ofc-v75';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -798,23 +819,30 @@ function comboParticipants(row, ev, cards){
   return [];
 }
 
-/* Кикеры: карты линии, не входящие в саму комбинацию, но решающие при равных
-   старших картах (пара/две пары/сет/каре). Возвращает массив карт. */
+/* Из кикеров значим только старший: именно он решает при равных наборах,
+   остальные — шум в подписи. Возвращает массив из одной карты. */
+function topKick(cards){
+  if (!cards || !cards.length) return [];
+  let best = cards[0];
+  for (const c of cards) if (cRankNum(c) > cRankNum(best)) best = c;
+  return [best];
+}
+
 function comboKickers(row, ev, cards){
   const k = ev.k;
   if (row === 0){
-    if (k === 1) return cards.filter(c => cRankNum(c) !== ev.key[0]);
+    if (k === 1) return topKick(cards.filter(c => cRankNum(c) !== ev.key[0]));
     return [];
   }
-  if (k === 7 || k === 3 || k === 1) return cards.filter(c => cRankNum(c) !== ev.key[0]);
-  if (k === 2) return cards.filter(c => cRankNum(c) !== ev.key[0] && cRankNum(c) !== ev.key[1]);
+  if (k === 7 || k === 3 || k === 1) return topKick(cards.filter(c => cRankNum(c) !== ev.key[0]));
+  if (k === 2) return topKick(cards.filter(c => cRankNum(c) !== ev.key[0] && cRankNum(c) !== ev.key[1]));
   return [];
 }
 
 function kickNote(kick){
   const rs = [...new Set((kick || []).map(cRankNum))].sort((a, b) => b - a);
   if (!rs.length) return '';
-  return (rs.length === 1 ? 'кикер ' : 'кикеры ') + rs.map(r => RANKS[r]).join(', ');
+  return 'кикер ' + RANKS[rs[0]];
 }
 
 function straightDrawHigh(rs){
@@ -850,23 +878,23 @@ function lineCombos(ln, cards){
   const quads = byCnt(4), trips = byCnt(3), pairs = byCnt(2);
   const ofRank = r => cards.filter(c => cRankNum(c) === r);
   if (ln === 'top'){
-    const kn = k => kickNote(cards.filter(c => k.indexOf(c) < 0));
+    const kn = k => kickNote(topKick(cards.filter(c => k.indexOf(c) < 0)));
     if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(0, {k: 2, key: [trips[0]]}), hl: ofRank(trips[0]), complete: false};
     if (pairs.length) return {name: 'пара ' + RANKS[pairs[0]], royal: royalty(0, {k: 1, key: [pairs[0]]}), hl: ofRank(pairs[0]),
-      kick: cards.filter(c => cRankNum(c) !== pairs[0]), kickNote: kn(ofRank(pairs[0])), complete: false};
+      kick: topKick(cards.filter(c => cRankNum(c) !== pairs[0])), kickNote: kn(ofRank(pairs[0])), complete: false};
     return {name: '', royal: 0, hl: [], complete: false};
   }
   if (quads.length) return {name: 'каре ' + RANKS[quads[0]], royal: royalty(row, {k: 7, key: [quads[0], 0]}), hl: ofRank(quads[0]),
-    kick: cards.filter(c => cRankNum(c) !== quads[0]), kickNote: kickNote(cards.filter(c => cRankNum(c) !== quads[0])), complete: false};
+    kick: topKick(cards.filter(c => cRankNum(c) !== quads[0])), kickNote: kickNote(topKick(cards.filter(c => cRankNum(c) !== quads[0]))), complete: false};
   if (trips.length && pairs.length) return {name: 'фулл-хаус', royal: royalty(row, {k: 6, key: [trips[0], pairs[0]]}), hl: cards.slice(), complete: false};
   if (trips.length) return {name: 'сет ' + RANKS[trips[0]], royal: royalty(row, {k: 3, key: [trips[0]]}), hl: ofRank(trips[0]),
-    kick: cards.filter(c => cRankNum(c) !== trips[0]), kickNote: kickNote(cards.filter(c => cRankNum(c) !== trips[0])), complete: false};
+    kick: topKick(cards.filter(c => cRankNum(c) !== trips[0])), kickNote: kickNote(topKick(cards.filter(c => cRankNum(c) !== trips[0]))), complete: false};
   if (pairs.length >= 2) return {name: 'две пары ' + RANKS[pairs[0]] + ', ' + RANKS[pairs[1]], royal: 0,
     hl: cards.filter(c => cRankNum(c) === pairs[0] || cRankNum(c) === pairs[1]),
-    kick: cards.filter(c => cRankNum(c) !== pairs[0] && cRankNum(c) !== pairs[1]),
-    kickNote: kickNote(cards.filter(c => cRankNum(c) !== pairs[0] && cRankNum(c) !== pairs[1])), complete: false};
+    kick: topKick(cards.filter(c => cRankNum(c) !== pairs[0] && cRankNum(c) !== pairs[1])),
+    kickNote: kickNote(topKick(cards.filter(c => cRankNum(c) !== pairs[0] && cRankNum(c) !== pairs[1]))), complete: false};
   if (pairs.length === 1) return {name: 'пара ' + RANKS[pairs[0]], royal: 0, hl: ofRank(pairs[0]),
-    kick: cards.filter(c => cRankNum(c) !== pairs[0]), kickNote: kickNote(cards.filter(c => cRankNum(c) !== pairs[0])), complete: false};
+    kick: topKick(cards.filter(c => cRankNum(c) !== pairs[0])), kickNote: kickNote(topKick(cards.filter(c => cRankNum(c) !== pairs[0]))), complete: false};
   const suits = new Map();
   cards.forEach(c => { suits.set(c[1], (suits.get(c[1]) || 0) + 1); });
   const topSuit = [...suits.entries()].sort((a, b) => b[1] - a[1])[0];
@@ -1138,8 +1166,9 @@ async function pushState(){
       toast('Синхронизация не выполнена: ' + escapeHtml(msg.error || ('HTTP ' + msg.status)) + '. Локальные данные сохранены.');
     };
     const r = await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rev: remoteRev, state: state, who: who.idx }) });
+      body: JSON.stringify({ rev: remoteRev, state: state }) });
     const d = await r.json();
+    if (r.status === 401 || d.need_invite){ pendingPush = false; sessionLost(); return; }
     if (r.status === 409 && d.state){
       const myHand = state.cur.hands[who.idx];
       applyRemote(d.rev, d.state);
@@ -1201,7 +1230,10 @@ async function syncState(){
   try{
     const r = await fetch('/api/state', { cache: 'no-store' });
     const d = await r.json();
-    if (!d.ok) return;
+    if (!d.ok){
+      if (d.need_invite || d.pending || r.status === 401) sessionLost();
+      return;
+    }
     if (d.state === null){
       remoteRev = d.rev;
       const hasLocal = (state.deals && state.deals.length) ||
@@ -1218,38 +1250,109 @@ async function pollState(){
   try{
     const r = await fetch('/api/state', { cache: 'no-store' });
     const d = await r.json();
-    if (d.ok && d.rev !== remoteRev){
+    if (!d.ok){
+      if (d.need_invite || d.pending || r.status === 401) sessionLost();
+      return;
+    }
+    if (d.rev !== remoteRev){
       if (d.state === null){ remoteRev = d.rev; return; }
       applyRemote(d.rev, d.state);
     }
   }catch(e){}
 }
 
-function refreshLogin(){
-  if ($('login-overlay') && !$('login-overlay').classList.contains('hidden')) renderLogin();
+/* ───────────────────────── привязка устройства (сессии) ─────────────────────────
+   Личность даёт сервер: он выдаёт токен в HttpOnly-cookie по ссылке-приглашению
+   (/#invite=CODE) или после подтверждения ведущим. Клиент who не сообщает. */
+function gateShow(title, text){
+  $('gate-title').textContent = title;
+  $('gate-text').textContent = text;
+  $('login-buttons').innerHTML = '';
+  $('login-overlay').classList.remove('hidden');
 }
-function renderLogin(){
-  const box = $('login-buttons');
-  box.innerHTML = '';
-  for (let i = 0; i < seats(); i++){
-    const b = el('button', 'btn login-player');
-    const nm = state.names[i] || ('Игрок ' + (i + 1));
-    b.innerHTML = '<span class="pchip" style="background:' + COLORS[i] + '"></span>' +
-      '<span style="color:' + COLORS[i] + '; font-weight:700">' + escapeHtml(nm) + '</span>' +
-      (state.host === i ? ' <span class="muted">· ведущий</span>' : '');
-    b.onclick = () => setWho({ type: 'player', idx: i });
-    box.appendChild(b);
-  }
+function gateHide(){ $('login-overlay').classList.add('hidden'); }
+function deviceLabel(){
+  const ua = navigator.userAgent || '';
+  const m = ua.match(/(iPhone|iPad|Android|Windows|Macintosh|Linux)/);
+  return (m ? m[1] : 'Устройство') + ' ' + screen.width + '×' + screen.height;
 }
-
-function setWho(w){
-  who = w;
+let sessionTimer = null;
+function stopSessionWatch(){ if (sessionTimer){ clearInterval(sessionTimer); sessionTimer = null; } }
+function sessionWatch(){
+  stopSessionWatch();
+  sessionTimer = setInterval(async () => {
+    try{
+      const r = await fetch('/api/session', {cache: 'no-store'});
+      const d = await r.json();
+      if (d.ok){ stopSessionWatch(); adoptSession(d); }
+    }catch(e){}
+  }, 3000);
+}
+function adoptSession(s){
+  who = (s.player === null || s.player === undefined) ? { type: 'guest' } : { type: 'player', idx: s.player };
   dealMode = 'all';
-  try{ localStorage.setItem(WHO_KEY, JSON.stringify(w)); }catch(e){}
-  $('login-overlay').classList.add('hidden');
+  try{ localStorage.setItem(WHO_KEY, JSON.stringify(who)); }catch(e){}
+  gateHide();
+  stopSessionWatch();
   applyRole();
   syncState();
   if (autocamPending){ autocamPending = false; setTimeout(startShoot, 300); }
+}
+let sessionInited = false;
+function sessionLost(){
+  if (!who && sessionInited) return;
+  who = null;
+  try{ localStorage.removeItem(WHO_KEY); }catch(e){}
+  sessionInited = false;
+  renderAll();
+  initSession();
+}
+async function initSession(){
+  if (sessionInited) return;
+  sessionInited = true;
+  // 1. пришли по ссылке-приглашению — гасим код и получаем cookie
+  const m = (location.hash || '').match(/invite=([A-Za-z0-9_\-]+)/);
+  if (m){
+    let resp = null;
+    try{
+      const r = await fetch('/api/invite/accept', { method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ code: m[1], label: deviceLabel() }) });
+      resp = await r.json();
+    }catch(e){ resp = null; }
+    try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){}
+    if (!resp || !resp.ok){
+      gateShow('Приглашение не подошло', (resp && resp.error) || 'Не удалось открыть приглашение. Попросите у ведущего новое.', []);
+    }
+  }
+  // 2. кто мы по мнению сервера
+  let s = null;
+  try{
+    const r = await fetch('/api/session', {cache: 'no-store'});
+    s = await r.json();
+  }catch(e){ s = null; }
+  if (s && s.ok){ adoptSession(s); return; }
+  if (s && s.pending){
+    gateShow('Ожидает подтверждения', 'Ведущий должен разрешить это устройство: раздел «Подключить» → «Устройства» → «Разрешить». Как только он это сделает, приложение откроется само.', []);
+    sessionWatch();
+    return;
+  }
+  // 3. миграция: устройство уже выбирало игрока (старый localStorage) — просим привязку
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(WHO_KEY) || 'null'); }catch(e){}
+  if (saved && saved.type === 'player' && saved.idx >= 0 && saved.idx < seats()){
+    try{
+      const r = await fetch('/api/claim', { method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ player: saved.idx, label: deviceLabel() }) });
+      const d = await r.json();
+      if (d && d.ok){
+        gateShow('Ожидает подтверждения', 'Устройство просит привязать его к «' + (state.names[saved.idx] || ('Игрок ' + (saved.idx + 1))) + '». Ведущий должен нажать «Разрешить» в разделе «Подключить» → «Устройства».', []);
+        sessionWatch();
+        return;
+      }
+    }catch(e){}
+  }
+  // 4. новое устройство без приглашения
+  gateShow('Нужно приглашение', 'Это устройство ещё не привязано. Попросите ведущего нажать «Пригласить» в разделе «Подключить» и открыть присланную ссылку или QR на этом устройстве.', []);
 }
 
 function applyRole(){
@@ -1269,11 +1372,15 @@ function applyRole(){
       (who && who.type === 'player' ? 'Тап по своей карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.' :
         'Тап по карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.'));
   renderAll();
-  refreshLogin();
 }
 
-$('who-btn').onclick = () => { renderLogin(); $('login-overlay').classList.remove('hidden'); };
-$('btn-login-guest').onclick = () => setWho({ type: 'guest' });
+$('who-btn').onclick = () => {
+  if (!who) return;
+  if (isHost()){ switchView('connect'); return; }
+  toast(who.type === 'guest' ? 'Гость — только просмотр' :
+    'Устройство привязано: ' + escapeHtml(state.names[who.idx] || ('Игрок ' + (who.idx + 1))));
+};
+$('btn-gate-refresh').onclick = () => location.reload();
 
 /* ───────────────────────── DOM-помощники ───────────────────────── */
 function el(tag, cls, html){ const x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; }
@@ -1525,7 +1632,7 @@ function renderAllHands(){
     let badge = '<span class="muted">' + n + '/13</span>';
     if (ev.complete) badge = ev.valid ? '<span class="badge ok">роялти ' + ev.royal + '</span>'
                                        : '<span class="badge bad">ФОЛ</span>';
-    card.innerHTML = '<div class="ah-head"><span class="pchip" style="background:' + COLORS[i] + '"></span><b>' +
+    card.innerHTML = '<div class="ah-head"><b>' +
       escapeHtml(state.names[i]) + '</b> ' + badge + (fantasyNow().includes(i) ? ' <span class="badge fz">фэнтези</span>' : '') + '</div>';
     ['top', 'mid', 'bot'].forEach(ln => {
       const row = el('div', 'ah-line');
@@ -1759,9 +1866,6 @@ function handCardHtml(i, h, score){
   const ev = evalHand(h);
   const card = el('div', 'ah-card ro c' + i);
   const head = el('div', 'ah-head');
-  const chip = el('span', 'pchip');
-  chip.style.background = COLORS[i];
-  head.appendChild(chip);
   head.appendChild(el('b', '', escapeHtml(state.names[i] || ('Игрок ' + (i + 1)))));
   if (ev.complete) head.appendChild(el('span', 'badge ' + (ev.valid ? 'ok' : 'bad'), ev.valid ? 'роялти ' + ev.royal : 'ФОЛ'));
   if (score != null) head.appendChild(el('span', 'badge ' + (score > 0 ? 'ok' : score < 0 ? 'bad' : ''),
@@ -3138,6 +3242,69 @@ async function connectUrl(){
   return location.origin + '/';
 }
 
+async function copyToClipboard(inp, btn, label){
+  inp.select();
+  let ok = false;
+  try{
+    if (navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(inp.value); ok = true; }
+  }catch(e){}
+  if (!ok){ try{ ok = document.execCommand('copy'); }catch(e){} }
+  btn.textContent = ok ? 'Скопировано ✓' : 'Не удалось';
+  setTimeout(() => { btn.textContent = label; }, 1500);
+}
+
+function devName(d){
+  return d.player === null ? 'Гость' : (state.names[d.player] || ('Игрок ' + (d.player + 1)));
+}
+
+async function refreshDevices(){
+  const box = $('dev-list');
+  if (!box || !isHost()) return;
+  try{
+    const r = await fetch('/api/devices', {cache: 'no-store'});
+    const d = await r.json();
+    if (!d.ok) return;
+    const rows = d.devices || [];
+    box.innerHTML = '';
+    if (!rows.length){ box.innerHTML = '<p class="muted">Пока ни одного устройства.</p>'; }
+    rows.forEach(x => {
+      const row = el('div', 'dev-row');
+      const chip = x.player === null ? '#868e96' : COLORS[x.player];
+      const stateTxt = x.status === 'pending' ? '· ждёт подтверждения' : '· ' + fmtClock((x.last || 0) * 1000);
+      row.innerHTML = '<span class="pchip" style="background:' + chip + '"></span>' +
+        '<span style="font-weight:700">' + escapeHtml(devName(x)) + '</span>' +
+        '<span class="muted">' + escapeHtml(x.label || 'устройство') + '</span>' +
+        '<span class="muted">' + stateTxt + '</span>';
+      const sp = el('span', 'dev-actions');
+      if (x.status === 'pending'){
+        const ap = el('button', 'btn small'); ap.textContent = 'Разрешить';
+        ap.onclick = async () => { await devAction('/api/devices/approve', x.id); };
+        sp.appendChild(ap);
+      }
+      if (x.id !== d.me){
+        const rv = el('button', 'btn small'); rv.textContent = 'Отозвать';
+        rv.onclick = async () => { await devAction('/api/devices/revoke', x.id); };
+        sp.appendChild(rv);
+      } else {
+        const meS = el('span', 'muted'); meS.textContent = 'это устройство';
+        sp.appendChild(meS);
+      }
+      row.appendChild(sp);
+      box.appendChild(row);
+    });
+    $('dev-note').textContent = 'Отозванное устройство сразу теряет доступ (его cookie перестаёт действовать).';
+  }catch(e){}
+}
+
+async function devAction(path, id){
+  try{
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: id})});
+    const d = await r.json();
+    if (!d.ok) toast(escapeHtml(d.error || 'не вышло'));
+    refreshDevices();
+  }catch(e){ toast('Сервер недоступен'); }
+}
+
 async function renderConnect(){
   const url = await connectUrl();
   $('qr-link').value = url;
@@ -3145,7 +3312,48 @@ async function renderConnect(){
   $('qr-note').textContent = (url.indexOf('https://') === 0
     ? 'Адрес для ярлыка на планшете, телефоне и для гостей: ' + url + ' — работает и по домашнему Wi-Fi, и снаружи. Открыть в Chrome → меню ⋮ → «Установить приложение» (или «Добавить на главный экран»).'
     : 'Устройство должно быть в той же Wi-Fi-сети, что и дашборд (' + url.replace(/^https?:\/\//, '').replace(/\/$/, '') + ').');
+  const host = isHost();
+  $('invite-panel').classList.toggle('hidden', !host);
+  if (!host){
+    return;
+  }
+  const sel = $('inv-player');
+  const cur = sel.value;
+  sel.innerHTML = '';
+  for (let i = 0; i < seats(); i++){
+    const o = el('option');
+    o.value = String(i);
+    o.textContent = state.names[i] || ('Игрок ' + (i + 1));
+    sel.appendChild(o);
+  }
+  const g = el('option');
+  g.value = 'guest';
+  g.textContent = 'Гость (только просмотр)';
+  sel.appendChild(g);
+  if (cur === 'guest' || (cur !== '' && parseInt(cur, 10) < seats())) sel.value = cur;
+  refreshDevices();
 }
+
+$('btn-invite').onclick = async () => {
+  const v = $('inv-player').value;
+  const player = v === 'guest' ? null : parseInt(v, 10);
+  const b = $('btn-invite');
+  b.disabled = true;
+  try{
+    const r = await fetch('/api/invite', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({player: player, label: ''})});
+    const d = await r.json();
+    if (!d.ok){ toast(escapeHtml(d.error || 'не вышло')); return; }
+    $('inv-out').classList.remove('hidden');
+    $('inv-link').value = d.url;
+    $('inv-qr').src = '/api/qr?raw=1&text=' + encodeURIComponent(d.url) + '&t=' + Date.now();
+    $('inv-note').textContent = 'Приглашение для «' + (player === null ? 'Гость' : (state.names[player] || ('Игрок ' + (player + 1)))) +
+      '»: одноразовое, живёт 30 минут. Открыть на новом устройстве.';
+    refreshDevices();
+  }catch(e){ toast('Сервер недоступен'); }
+  finally{ b.disabled = false; }
+};
+$('btn-inv-copy').onclick = () => copyToClipboard($('inv-link'), $('btn-inv-copy'), 'Скопировать');
 $('btn-qr-copy').onclick = async () => {
   const inp = $('qr-link');
   inp.select();
@@ -3220,18 +3428,13 @@ function renderAll(){
 /* ───────────────────────── запуск ───────────────────────── */
 load();
 initTgTargetInput();
-try{ who = JSON.parse(localStorage.getItem(WHO_KEY) || 'null'); }catch(e){ who = null; }
-if (who && who.type === 'player' && !(who.idx >= 0 && who.idx < seats())) who = null;
-if (who && who.type !== 'player' && who.type !== 'guest') who = null;
 applyRole();
 if (/[?&]cam=1(&|$)/.test(location.search)){
   // пришли по ссылке «снять стол» с http-адреса — сразу открываем камеру
   autocamPending = true;
   try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){}
-  if (who && camAvailable()){ autocamPending = false; setTimeout(startShoot, 400); }
 }
-if (!who){ renderLogin(); $('login-overlay').classList.remove('hidden'); }
-syncState();
+initSession();
 setInterval(pollState, 1500);
 loadNamesFromServer();
 document.addEventListener('visibilitychange', () => {
