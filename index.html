@@ -632,7 +632,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v68';
+const APP_VERSION = 'ofc-v69';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2637,7 +2637,9 @@ $('btn-new-series').onclick = () => {
 };
 
 /* ───────────────────────── фото стола → распознавание ───────────────────────── */
-const POS_TO_PLAYER  = { top: 0, bottom: 1, left: 2, right: 3 };
+/* Позиция расклада на фото относительно того, кто снимает: своё место — «низ» кадра
+   (камера у своего края стола), дальше по часовой. Индексы игроков с позициями не связаны. */
+const POS_REL = { bottom: 0, left: 1, top: 2, right: 3 };
 
 function shrinkPhoto(file, maxSide, q){
   return new Promise((resolve, reject) => {
@@ -2677,19 +2679,24 @@ function showRecognized(d){
   let html = '<h2>Распознано с фото' + (d.seconds ? ' — ' + Math.round(d.seconds) + ' с' : '') + '</h2>';
   const meTag = (who && who.type === 'player' && !isHost()) ? who.idx : null;
   const hostIdx = (state.host != null && state.host >= 0 && state.host < seats()) ? state.host : 0;
-  // для игрока: его расклад ищем по позиции (верх/низ/слева/справа), иначе первый
+  // для игрока: на фото один расклад — это его расклад (каждый снимает свой);
+  // если раскладов несколько — свой тот, что снят снизу (камера у своего края стола),
+  // и если его нет — не угадываем (чужой расклад себе не пишем)
   let mineIdx = null;
   let mineMatch = false;
   if (meTag !== null){
-    players.forEach((p, i) => { if (mineIdx === null && POS_TO_PLAYER[p.position] === meTag) mineIdx = i; });
-    mineMatch = mineIdx !== null;
-    if (mineIdx === null) mineIdx = 0;
+    if (players.length === 1){
+      mineIdx = 0; mineMatch = true;
+    } else {
+      players.forEach((p, i) => { if (mineIdx === null && p.position === 'bottom') mineIdx = i; });
+      mineMatch = mineIdx !== null;
+    }
   }
   html += '<p class="muted" style="margin-top:0">' + (meTag !== null
     ? 'Вы — <b>' + escapeHtml(state.names[meTag]) + '</b>. Ваш расклад отмечен галочкой — применится только он.'
-    : 'Вы — <b>' + escapeHtml(state.names[hostIdx]) + '</b>, ведущий. Расклады разложены по кругу начиная с вас — поправьте в списках, если не так. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
-  if (meTag !== null && !mineMatch && players.length > 1){
-    html += '<div class="err" style="margin-bottom:8px">На фото несколько раскладов, и ваш не опознан по положению — взят верхний. Если это не он, сфотографируйте свой расклад отдельно.</div>';
+    : 'Вы — <b>' + escapeHtml(state.names[hostIdx]) + '</b>, ведущий. Расклады разложены по своим местам относительно вас — поправьте в списках, если не так. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
+  if (meTag !== null && !mineMatch){
+    html += '<div class="err" style="margin-bottom:8px">На фото несколько раскладов, и ваш среди них не опознан — снимите свой расклад отдельно.</div>';
   }
   if (d.warnings && d.warnings.length){
     html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
@@ -2697,8 +2704,11 @@ function showRecognized(d){
   html += '<div class="recog-grid">';
   players.forEach((p, i) => {
     const meNow = meTag;
-    // ведущему расклады по умолчанию разложены по кругу от него самого
-    const def = (hostIdx + i) % seats();
+    // ведущему: один расклад на фото — он сам снимал (его место); несколько — по позиции
+    // относительно ведущего (низ = он сам), а не по порядку в ответе модели
+    const def = (meNow !== null) ? 0
+      : (players.length === 1 ? hostIdx
+        : (hostIdx + (POS_REL[p.position] != null ? POS_REL[p.position] : i)) % seats());
     let opts = '';
     if (meNow === null){
       const cur = (rcSel && rcSel[i] != null) ? rcSel[i] : def;
@@ -2754,6 +2764,16 @@ function showRecognized(d){
       }
     }
     let applied = 0;
+    // не затираем чужие выложенные расклады молча: спрашиваем подтверждение
+    const busy = [];
+    players.forEach((p, i) => {
+      if (meIdx !== null && picks[i] !== meIdx) return;
+      if (!(picks[i] >= 0)) return;
+      const h = state.cur.hands[picks[i]] || {};
+      const n = ((h.top || []).length + (h.mid || []).length + (h.bot || []).length);
+      if (n && (meIdx === null || picks[i] !== meIdx)) busy.push(state.names[picks[i]]);
+    });
+    if (busy.length && !confirm('Заменить расклад: ' + busy.join(', ') + '? Там уже выложены карты.')) return;
     players.forEach((p, i) => {
       if (meIdx !== null && picks[i] !== meIdx) return; // чужой расклад не трогаем
       // сохраняем в порядке выбранной сортировки: при «2 → A» карты в раскладе идут так же, как в окне распознавания
@@ -2761,7 +2781,12 @@ function showRecognized(d){
       state.cur.hands[picks[i]] = { top: keep(p.top), mid: keep(p.mid), bot: keep(p.bot) };
       applied++;
     });
-    if (!applied){ alert('Выберите расклад, который принадлежит вам.'); return; }
+    if (!applied){
+      alert(meIdx !== null
+        ? 'Ваш расклад на фото не опознан — снимите свой расклад отдельно.'
+        : 'Отметьте, какой расклад кому принадлежит, и нажмите «Заполнить раздачу» ещё раз.');
+      return;
+    }
     state.cur.active = meIdx !== null ? meIdx : picks[0];
     state.cur.line = 'top';
     state.cur.dealId = 0; // расклады с фото — новый раунд: прежняя авто-запись остаётся в серии
@@ -2842,10 +2867,11 @@ function lumStats(ctx, w, h){
   const d = ctx.getImageData(0, 0, w, h).data;
   const n = w * h;
   const lum = new Uint8Array(n);
-  let over = 0;
+  let over = 0, sum = 0;
   for (let p = 0, i = 0; p < n; p++, i += 4){
     const y = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
     lum[p] = y;
+    sum += y;
     if (y > 248) over++;
   }
   let edge = 0, cnt = 0;
@@ -2856,10 +2882,43 @@ function lumStats(ctx, w, h){
   }
   edge = cnt ? edge / cnt : 0;
   const overFrac = over / n;
-  return { score: edge / (1 + 60 * overFrac), edge: edge, over: overFrac };
+  return { score: edge / (1 + 60 * overFrac), edge: edge, over: overFrac, lum: n ? sum / n : 0 };
 }
 
 var shotMeasureCv = null;
+var shotQuickCv = null;
+var stageCamWarmUntil = 0;
+
+/* Быстрая метрика кадра потока (уменьшенная копия) — следим, как камера «успокаивается». */
+function quickSig(v){
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) return null;
+  if (!shotQuickCv) shotQuickCv = document.createElement('canvas');
+  const k = Math.min(1, 160 / Math.max(vw, vh));
+  const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
+  shotQuickCv.width = w; shotQuickCv.height = h;
+  const ctx = shotQuickCv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(v, 0, 0, w, h);
+  return lumStats(ctx, w, h);
+}
+
+/* После запуска потока камере нужно время, чтобы сойтись автоэкспозиция и автофокус:
+   первые кадры тёмные и смазанные, и первое распознавание серии получается неверным.
+   Ждём (до maxMs), пока два кадра подряд перестанут отличаться по яркости и резкости. */
+async function camSettle(v, maxMs){
+  const t0 = Date.now();
+  let prev = null, calm = 0;
+  while (Date.now() - t0 < maxMs){
+    await new Promise(r => setTimeout(r, 140));
+    const s = quickSig(v);
+    if (!s) continue;
+    if (prev && Math.abs(s.lum - prev.lum) < 4 && Math.abs(s.edge - prev.edge) < 0.8){
+      if (++calm >= 2) return true;
+    } else calm = 0;
+    prev = s;
+  }
+  return false;
+}
 function loadImgBlob(blob){
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -2875,10 +2934,15 @@ function loadImgBlob(blob){
    поэтому серия стоит ~0.3–0.5 с и ничего не добавляет к запросу к модели. */
 async function captureBest(v, stream){
   const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+  // ждём, пока камера сойдётся (экспозиция/фокус), иначе первый снимок серии мылит
+  if (stageCamWarmUntil && Date.now() < stageCamWarmUntil){
+    await new Promise(r => setTimeout(r, stageCamWarmUntil - Date.now()));
+  }
+  await camSettle(v, 1600);
   const shots = [];
   if (!shotMeasureCv) shotMeasureCv = document.createElement('canvas');
   for (let i = 0; i < 3; i++){
-    if (i) await new Promise(r => setTimeout(r, 120));
+    if (i) await new Promise(r => setTimeout(r, 200));
     let img = null;
     const b = await grabStill(v, track);
     if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
@@ -2933,6 +2997,7 @@ function stageCamStop(){
     stageStream = null;
   }
   stageBusy = false;
+  stageCamWarmUntil = 0;
   const st = $('photo-stage');
   if (st) st.classList.remove('live');
   const v = $('stage-video');
@@ -3001,6 +3066,7 @@ async function stageCamStart(){
   }
   if (stageStream !== s || !$('photo-stage') || !$('photo-stage').classList.contains('big')){ stageCamStop(); return; }
   st2.classList.add('live');
+  stageCamWarmUntil = Date.now() + 700;   // дать камере навестись и выровнять экспозицию
   const ss = $('stage-state');
   if (ss) ss.textContent = 'Нажмите — сниму расклады и распознаю';
 }
