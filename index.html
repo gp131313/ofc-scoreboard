@@ -1354,6 +1354,9 @@ async function initSession(){
   // 4. новое устройство без приглашения
   gateShow('Нужно приглашение', 'Это устройство ещё не привязано. Попросите ведущего нажать «Пригласить» в разделе «Подключить» и открыть присланную ссылку или QR на этом устройстве.', []);
 }
+window.addEventListener('hashchange', () => {
+  if (/[#&]invite=/.test(location.hash)){ sessionInited = false; initSession(); }
+});
 
 function applyRole(){
   const guest = isGuest();
