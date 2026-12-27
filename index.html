@@ -666,7 +666,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v77';
+const APP_VERSION = 'ofc-v78';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1107,7 +1107,8 @@ function normalizeState(){
   if (state.startedAt === undefined) state.startedAt = null;
   if (!Array.isArray(state.bench)) state.bench = [];
   state.bench = state.bench.filter(b => b && typeof b === 'object').map(b => ({
-    name: String(b.name || 'Игрок'), photo: String(b.photo || ''), tg: String(b.tg || '') }));
+    name: String(b.name || 'Игрок'), photo: String(b.photo || ''), tg: String(b.tg || ''),
+    slot: (typeof b.slot === 'number' && b.slot >= 0) ? b.slot : null }));
   ensureClosed();
   ensureProfiles();
 }
@@ -2607,11 +2608,11 @@ async function freezePlayer(i){
       if (!d1.ok){ toast(escapeHtml(d1.error || 'не удалось переставить места')); return; }
       swapSeats(i, last);
     }
-    const d2 = await postJson('/api/devices/revoke', { player: last });
-    if (!d2.ok) console.warn('revoke fail', d2);
   }catch(e){ toast('Сервер недоступен'); return; }
+  // устройство не отзываем: оно остаётся привязано к своему месту и просто «вне стола» (player >= seats),
+  // поэтому после «Вернуть» на то же место оно снова работает без приглашения
   const p = state.profiles[last] || { photo: '', tg: '' };
-  state.bench.push({ name: state.names[last], photo: p.photo || '', tg: p.tg || '' });
+  state.bench.push({ name: state.names[last], photo: p.photo || '', tg: p.tg || '', slot: last });
   state.seats = last;
   normalizeState();
   save(); renderAll(); schedulePush();
@@ -2623,6 +2624,10 @@ function unfreezePlayer(k){
   if (seats() >= MAX_SEATS){ toast('За столом уже максимум — ' + MAX_SEATS); return; }
   const b = state.bench[k];
   if (!b) return;
+  if (typeof b.slot === 'number' && b.slot !== seats()){
+    toast(escapeHtml(b.name || '') + ' занимал место ' + (b.slot + 1) + ' — сначала верните тех, кто ушёл позже');
+    return;
+  }
   state.bench.splice(k, 1);
   state.seats = seats() + 1;
   state.names.push(b.name || ('Игрок ' + state.seats));
@@ -2630,7 +2635,7 @@ function unfreezePlayer(k){
   state.cur.hands.push(blankHand());
   normalizeState();
   save(); renderAll(); schedulePush();
-  toast('Вернулся за стол: ' + escapeHtml(b.name || ''));
+  toast('Вернулся за стол: ' + escapeHtml(b.name || '') + ' — его устройство работает как раньше');
 }
 
 function renderBench(){
@@ -2643,7 +2648,7 @@ function renderBench(){
     const row = el('div', 'dev-row');
     row.innerHTML = '<span class="pchip" style="background:#868e96"></span>' +
       '<span style="font-weight:700">' + escapeHtml(b.name || 'Игрок') + '</span>' +
-      '<span class="muted">вне стола</span>';
+      '<span class="muted">вне стола' + (typeof b.slot === 'number' ? ' · место ' + (b.slot + 1) : '') + '</span>';
     const sp = el('span', 'dev-actions');
     if (isHost()){
       const btn = el('button', 'btn small');
@@ -3393,7 +3398,8 @@ function renderDevList(d){
     rows.forEach(x => {
       const row = el('div', 'dev-row');
       const chip = x.player === null ? '#868e96' : COLORS[x.player];
-      const stateTxt = x.status === 'pending' ? '· ждёт подтверждения' : '· ' + fmtClock((x.last || 0) * 1000);
+      const stateTxt = x.status === 'pending' ? '· ждёт подтверждения'
+        : (x.away ? '· вне стола (место убрано)' : '· ' + fmtClock((x.last || 0) * 1000));
       row.innerHTML = '<span class="pchip" style="background:' + chip + '"></span>' +
         '<span style="font-weight:700">' + escapeHtml(devName(x)) + '</span>' +
         '<span class="muted">' + escapeHtml(x.label || 'устройство') + '</span>' +
