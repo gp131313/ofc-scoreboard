@@ -703,7 +703,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v89';
+const APP_VERSION = 'ofc-v90';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3126,6 +3126,10 @@ function showRecognized(d){
   }
   if (d.warnings && d.warnings.length){
     html += '<div class="err" style="margin-bottom:8px">' + d.warnings.map(escapeHtml).join('<br>') + '</div>';
+  }
+  if (d.suit_fixes && d.suit_fixes.length){
+    html += '<div class="err" style="margin-bottom:8px;opacity:.8">Масть уточнена по крупному плану: '
+      + d.suit_fixes.map(x => escapeHtml(x.from) + ' → ' + escapeHtml(x.to)).join(', ') + '</div>';
   }
   html += '<div id="recog-dupes"></div>';
   html += '<div class="recog-grid">';

@@ -86,6 +86,18 @@ P_WHOLE = """Фото стола для китайского покера (OFC).
 {"players":[{"position":"bottom","bbox":[x0,y0,x1,y1],"cards":[{"c":"Ah","x":120,"y":340}, ...]}]}
 Обозначение карт: ранг 2..9,T,J,Q,K,A + масть s/h/d/c (пример "Th"). Ровно 13 карт на игрока."""
 
+# Второе чтение мастей: сетка увеличенных кропов карт (см. _grid_verify).
+P_GRID = """На изображении сетка из 13 фрагментов фото: в каждой ячейке — одна игральная карта из колоды (карты лежат в раскладе китайского покера, могут быть чуть повёрнуты).
+Перечисли карты по ячейкам: слева направо, сверху вниз, по строкам.
+Для каждой карты назови ранг и масть. Обозначения: ранг 2..9,T,J,Q,K,A; масть s=пики, h=червы, d=бубны, c=трефы (пример "Ah" — туз червей, "Td" — десятка бубен).
+Масть определяй по форме значка: пики — остроконечная фигура с ножкой, трефы — трилистник, червы — сердце, бубны — ромб. Цвет: s и c — чёрные, h и d — красные.
+Ответь ТОЛЬКО JSON: {"cards":["Ah","Td", ...]} — ровно 13 элементов в порядке ячеек."""
+
+P_ONE = """На фрагменте фото — одна игральная карта из колоды (расклад китайского покера, карта может быть чуть повёрнута).
+Назови её ранг и масть. Обозначения: ранг 2..9,T,J,Q,K,A; масть s=пики, h=червы, d=бубны, c=трефы.
+Масть определяй по форме значка: пики — остроконечная фигура с ножкой, трефы — трилистник, червы — сердце, бубны — ромб.
+Ответь ТОЛЬКО JSON: {"c":"Ah"}."""
+
 
 def api_key():
     with open(ENV_PATH, encoding='utf-8') as f:
@@ -332,8 +344,195 @@ def _whole_players(im, temperature=0, taken=None):
                 lines = cards_to_lines(cards)
             except Exception:
                 lines = None
-        out.append({'position': pos, 'lines': lines, 'bbox': _bbox_pct(p.get('bbox') or [])})
+        out.append({'position': pos, 'lines': lines, 'cards': cards, 'bbox': _bbox_pct(p.get('bbox') or [])})
     return out, c
+
+
+# ─────────────── верификация мастей: сетка кропов + цвет пикселей ───────────────
+
+def _step_px(cards, W):
+    """Медианный шаг между соседними картами расклада в пикселях фото
+    (по координатам центров в тысячных). None, если карт меньше двух."""
+    steps = []
+    for i, (_, x1, y1) in enumerate(cards):
+        d = [math.hypot(x1 - x2, y1 - y2) for j, (_, x2, y2) in enumerate(cards) if j != i]
+        if d:
+            steps.append(min(d))
+    if not steps:
+        return None
+    steps.sort()
+    return steps[len(steps) // 2] / 1000.0 * W
+
+
+def _grid_image(im, cards, step, tile=190, cols=5):
+    """Сетка увеличенных кропов вокруг центров карт: карта крупнее, чем на всём фото."""
+    W, H = im.size
+    half = step * 0.55
+    rows = (len(cards) + cols - 1) // cols
+    grid = Image.new('RGB', (cols * tile, rows * tile), (30, 30, 30))
+    for i, (_, x, y) in enumerate(cards):
+        cx, cy = x / 1000.0 * W, y / 1000.0 * H
+        box = (max(0, int(cx - half)), max(0, int(cy - half)),
+               min(W, int(cx + half)), min(H, int(cy + half)))
+        if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+            continue
+        grid.paste(im.crop(box).resize((tile, tile)), ((i % cols) * tile, (i // cols) * tile))
+    return grid
+
+
+def _red_frac(im, x, y, rad):
+    """Доля «красных» пикселей в квадрате вокруг центра карты (x,y — тысячные долей)."""
+    W, H = im.size
+    cx, cy = x / 1000.0 * W, y / 1000.0 * H
+    box = (max(0, int(cx - rad)), max(0, int(cy - rad)), min(W, int(cx + rad)), min(H, int(cy + rad)))
+    if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+        return None
+    px = im.crop(box).getdata()
+    n = red = 0
+    for r, g, b in px:
+        n += 1
+        if r > 90 and r - g > 45 and r - b > 45:
+            red += 1
+    return red / n if n else None
+
+
+def _card_is_red(im, x, y, step):
+    """Цвет масти карты по пикселям: True — красная (h/d), False — чёрная (s/c), None — не понять."""
+    fr = _red_frac(im, x, y, max(6.0, step * 0.34))
+    if fr is None:
+        return None
+    if fr > 0.02:
+        return True
+    if fr < 0.002:
+        return False
+    return None   # между порогами — не уверены
+
+
+def _grid_verify(im, cards):
+    """Второе чтение мастей: сетка увеличенных кропов карт одним запросом.
+    Возвращает ([card]*13 | None, cost)."""
+    if len(cards) != 13:
+        return None, 0.0
+    step = _step_px(cards, im.size[0])
+    if not step or step < 8:
+        return None, 0.0
+    try:
+        grid = _grid_image(im, cards, step)
+        txt, c = ask([{'type': 'text', 'text': P_GRID}, img_block(grid, 1600)], max_tokens=2000)
+    except Exception as e:
+        log_event({'event': 'grid_error', 'error': '%s: %s' % (type(e).__name__, e)})
+        return None, 0.0
+    try:
+        obj = parse_json(txt)
+        arr = obj.get('cards') if isinstance(obj, dict) else None
+    except Exception:
+        return None, c
+    out = [norm_card(x) for x in (arr or [])][:13]
+    if len(out) != 13 or any(x == '??' for x in out):
+        return None, c
+    return out, c
+
+
+def _ask_one_card(im, card_xy, step):
+    """Точечный переспрос по одной спорной карте (крупный кроп). Возвращает card | None."""
+    _, x, y = card_xy
+    W, H = im.size
+    cx, cy = x / 1000.0 * W, y / 1000.0 * H
+    half = max(step * 0.55, 12.0)
+    box = (max(0, int(cx - half)), max(0, int(cy - half)),
+           min(W, int(cx + half)), min(H, int(cy + half)))
+    if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+        return None
+    try:
+        tile = im.crop(box).resize((360, 360))
+        txt, _c = ask([{'type': 'text', 'text': P_ONE}, img_block(tile, 600)], max_tokens=300)
+        obj = parse_json(txt)
+        one = norm_card(obj.get('c')) if isinstance(obj, dict) else '??'
+    except Exception:
+        return None
+    return None if one == '??' else one
+
+
+def _reconcile_cards(im, cards, grid_cards):
+    """Сводит два чтения мастей карт (первое — whole, второе — сетка кропов).
+    При расхождении решает по цвету пикселей карты, а если цвет не различает —
+    точечный переспрос по этой карте. Возвращает (новый cards, исправления, спорные)."""
+    W = im.size[0]
+    step = _step_px(cards, W) or 40.0
+    out, fixes, unsure = [], [], []
+    for (card, x, y), g in zip(cards, grid_cards):
+        if card == g:
+            out.append((card, x, y))
+            continue
+        red = _card_is_red(im, x, y, step)
+        a_red = card[1] in 'hd'
+        b_red = g[1] in 'hd'
+        pick = None
+        if red is not None and a_red != b_red:
+            pick = card if a_red == red else g
+        if pick is None:
+            third = _ask_one_card(im, (card, x, y), step)
+            if third and ((third[1] in 'hd') == red if red is not None else True):
+                pick = third
+            else:
+                pick = card            # не смогли решить — оставляем первое чтение
+                unsure.append(card + '/' + g)
+        if pick != card:
+            fixes.append({'from': card, 'to': pick})
+        out.append((pick, x, y))
+    return out, fixes, unsure
+
+
+def _verify_suits(im, pls, result, deck_limit, taken):
+    """Второе чтение мастей: сетка увеличенных кропов карт + сверка с первым чтением.
+    Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
+    Запросы по разным раскладам идут параллельно. Возвращает (result, cost, warnings, fixes)."""
+    def one(job):
+        i, p = job
+        cards = p.get('cards') or []
+        cost, warns, fixes, unsure, new_cards = 0.0, [], [], [], None
+        if len(cards) != 13:
+            return i, None, cost, warns, fixes, unsure
+        grid_cards, c = _grid_verify(im, cards)
+        cost += c
+        if not grid_cards:
+            warns.append('%s: второе чтение мастей не удалось' % p['position'])
+            return i, None, cost, warns, fixes, unsure
+        new_cards, fixes, unsure = _reconcile_cards(im, cards, grid_cards)
+        return i, new_cards, cost, warns, fixes, unsure
+
+    jobs = list(enumerate(pls))
+    outs = []
+    if len(jobs) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
+            outs = list(ex.map(one, jobs))
+    elif jobs:
+        outs = [one(jobs[0])]
+
+    cost = 0.0
+    warnings = []
+    fixes_all = []
+    for i, new_cards, c, warns, fixes, unsure in outs:
+        cost += c
+        warnings += warns
+        if not new_cards or (not fixes and not unsure):
+            continue
+        p = pls[i]
+        try:
+            lines = cards_to_lines(new_cards)
+        except Exception:
+            continue
+        cand = [dict(r) for r in result]
+        cand[i].update({'top': lines['top'], 'mid': lines['mid'], 'bot': lines['bot']})
+        if _issues(cand, deck_limit, taken):
+            warnings.append('%s: правка мастей отвергнута (дубль карты)' % p['position'])
+            continue
+        result = cand
+        p['cards'] = new_cards
+        fixes_all += [dict(f, position=p['position']) for f in fixes]
+        if unsure:
+            warnings.append('%s: масть не подтверждена: %s' % (p['position'], ', '.join(unsure)))
+    return result, cost, warnings, fixes_all
 
 
 def recognize(raw_jpeg, taken=None):
@@ -372,8 +571,15 @@ def recognize(raw_jpeg, taken=None):
             continue
         deck_limit = 2 if len(result) > 4 else 1
         if not _issues(result, deck_limit, taken):
-            return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'whole',
-                    'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+            result, c3, w3, fixes = _verify_suits(im, pls, result, deck_limit, taken)
+            cost += c3
+            warnings += w3
+            out = {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'whole',
+                   'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+            if fixes:
+                out['suit_fixes'] = fixes
+                log_event({'event': 'suit_fixes', 'fixes': fixes})
+            return out
 
     # 2) Фолбэк: bbox всех раскладов + кроп на каждого (pro-модель) — медленно, но проверено.
     result, c2, w2 = _recognize_crops(im, taken=taken)
