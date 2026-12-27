@@ -692,7 +692,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v84';
+const APP_VERSION = 'ofc-v85';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1270,6 +1270,9 @@ function applyRemote(rev, st){
     if (state.cur.disputed || !(allHandsFull() || state.cur.dealClosed)){ closeModal(); calcShown = false; }
     else { calcShown = true; showDealResult(); }
   }
+  // рубеж 50 очков: уведомление всплывает у КАЖДОГО устройства (и у ведущего, и у игроков),
+  // когда окно итогов закрыто — пришедший state с новым раундом сам его показывает
+  if ($('modal').classList.contains('hidden')) maybeFiftyAlert();
   const afterFp = fixesFingerprint(state);
   if (appliedOnce && beforeFp !== afterFp){
     const fx = (state.cur && state.cur.fixes) || [];
@@ -1992,7 +1995,11 @@ function renderDeck(){
 /* ───────────────────────── модальные окна ───────────────────────── */
 function openModal(html){ $('modal-box').innerHTML = html; $('modal').classList.remove('hidden'); }
 function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; delete $('modal-box').dataset.kind; try{ updateConfirmHint(); }catch(e){} try{ stageCamStart(); }catch(e){} }
-$('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+$('modal').addEventListener('click', e => {
+  if (e.target.id !== 'modal') return;
+  // клик мимо окна результата = «Закрыть»: рубеж 50 очков тоже проверяем
+  if ($('modal-box').dataset.kind === 'result') closeResultModal(); else closeModal();
+});
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
 /* расклад игрока картами — для итогового окна (то же оформление, что в «Все расклады», но без правки) */
@@ -2265,24 +2272,42 @@ function buildSeriesRecord(deals, names, startedAt, id){
 }
 
 /* оповещение: кто-то набрал 50 очков за серию — предложить закрыть сессию и начать новую */
+/* Рубеж 50 очков отмечается в localStorage устройства, а НЕ в общем state:
+   иначе первый, кто закрыл окно итогов, помечает игрока за всех и у ведущего алерт уже не всплывает.
+   Привязка к первой раздаче серии — новая серия сбрасывает метку сама. */
+const FIFTY_KEY = 'ofc.fifty';
+function fiftyDone(){
+  const first = ((state.deals || [])[0] || {}).id || 0;
+  let o = null;
+  try{ o = JSON.parse(localStorage.getItem(FIFTY_KEY) || 'null'); }catch(e){}
+  if (!o || o.first !== first) return {first, done: []};
+  return {first, done: Array.isArray(o.done) ? o.done : []};
+}
+function fiftySave(o){ try{ localStorage.setItem(FIFTY_KEY, JSON.stringify(o)); }catch(e){} }
+
 function maybeFiftyAlert(){
+  if (isGuest()) return;
   const deals = state.deals || [];
   if (!deals.length) return;
   const NSc = seats();
   const totals = Array(NSc).fill(0);
   deals.forEach(d => { for (let i = 0; i < NSc; i++) totals[i] += (d.scores && d.scores[i]) || 0; });
-  if (!Array.isArray(state.fiftyAlerted)) state.fiftyAlerted = [];
+  const f = fiftyDone();
   const hit = [];
-  for (let i = 0; i < NSc; i++) if (totals[i] >= 50 && state.fiftyAlerted.indexOf(i) < 0) hit.push(i);
+  for (let i = 0; i < NSc; i++) if (totals[i] >= 50 && f.done.indexOf(i) < 0) hit.push(i);
   if (!hit.length) return;
-  hit.forEach(i => state.fiftyAlerted.push(i));
-  save();
+  f.done = f.done.concat(hit);
+  fiftySave(f);
   const isH = isHost();
   const nm = i => escapeHtml(state.names[i] || ('Игрок ' + (i + 1)));
+  const hostName = (state.host !== null && state.host !== undefined && state.names[state.host])
+    ? ' — ' + escapeHtml(state.names[state.host]) : '';
   openModal(
-    '<h2>🎉 ' + hit.map(nm).join(', ') + (hit.length > 1 ? ' набрали' : ' набрал') + ' 50 очков!</h2>' +
+    '<h2>🎉 50 очков: ' + hit.map(nm).join(', ') + '!</h2>' +
     '<p>' + hit.map(i => '<b>' + nm(i) + '</b> — ' + totals[i] + ' очков').join(' · ') + '</p>' +
-    '<p class="muted">Пора закрывать сессию? Закрытая серия уйдёт в архив статистики, а потом можно начать новую.</p>' +
+    '<p class="muted">' + (isH
+      ? 'Пора закрывать сессию? Закрытая серия уйдёт в архив статистики, а потом можно начать новую.'
+      : 'Закрыть серию может ведущий' + hostName + '.') + '</p>' +
     '<div class="footer-bar">' +
       '<button class="btn" onclick="closeModal()">Продолжить игру</button>' +
       (isH ? '<button class="btn" id="btn-fifty-close">Закрыть сессию</button>' : '') +
@@ -3749,6 +3774,7 @@ function renderAll(){
 load();
 initTgTargetInput();
 applyRole();
+maybeFiftyAlert();
 if (/[?&]cam=1(&|$)/.test(location.search)){
   // пришли по ссылке «снять стол» с http-адреса — сразу открываем камеру
   autocamPending = true;
