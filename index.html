@@ -474,6 +474,11 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <h2>Имена игроков</h2>
       <div id="names-edit"></div>
     </div>
+    <div class="panel hidden" id="bench-panel">
+      <h2>Замороженные</h2>
+      <p class="muted" style="margin-top:0">Ушедшие игроки. За столом их мест нет; имя и фото сохранены. «Вернуть» — снова за стол, его устройство придётся пригласить заново.</p>
+      <div id="bench-list"></div>
+    </div>
     <div class="panel">
       <h2>Профили</h2>
       <p class="muted" style="margin-top:0">Фото — аватар игрока.</p>
@@ -619,7 +624,12 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     </div>
     <div class="panel qr-panel hidden" id="invite-panel">
       <h2>Приглашения</h2>
-      <p class="muted" style="margin-top:0">Новое устройство войдёт только по приглашению: выберите игрока, нажмите «Пригласить» и откройте полученную ссылку (или наведите камеру на QR) на новом устройстве. Ссылка одноразовая, живёт 30 минут.</p>
+      <p class="muted" style="margin-top:0">Новое устройство войдёт только по приглашению: ссылка одноразовая, живёт 30 минут. Открыть её (или навести камеру на QR) нужно на новом устройстве.</p>
+      <div class="row" style="margin-bottom:10px">
+        <button class="btn primary" id="btn-invite-new">＋ Пригласить нового игрока</button>
+        <span class="muted" id="inv-new-note"></span>
+      </div>
+      <p class="muted" style="margin:0 0 6px">…или уже известного игрока / гостя:</p>
       <div class="qr-link-row" style="justify-content:flex-start">
         <select id="inv-player" class="inp text"></select>
         <button class="btn" id="btn-invite">Пригласить</button>
@@ -656,7 +666,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v76';
+const APP_VERSION = 'ofc-v77';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1095,6 +1105,9 @@ function normalizeState(){
   if (state.host === undefined) state.host = null;
   if (state.host != null && (state.host < 0 || state.host >= n)) state.host = null;
   if (state.startedAt === undefined) state.startedAt = null;
+  if (!Array.isArray(state.bench)) state.bench = [];
+  state.bench = state.bench.filter(b => b && typeof b === 'object').map(b => ({
+    name: String(b.name || 'Игрок'), photo: String(b.photo || ''), tg: String(b.tg || '') }));
   ensureClosed();
   ensureProfiles();
 }
@@ -1342,6 +1355,11 @@ async function initSession(){
     s = await r.json();
   }catch(e){ s = null; }
   if (s && s.ok){ adoptSession(s); return; }
+  if (s && s.away){
+    gateShow('Вне стола', 'Ваше место за столом убрано (игрок заморожен). Когда ведущий вернёт вас за стол, приложение откроется само — или попросите у него новое приглашение.', []);
+    sessionWatch();
+    return;
+  }
   if (s && s.pending){
     gateShow('Ожидает подтверждения', 'Ведущий должен разрешить это устройство: раздел «Подключить» → «Устройства» → «Разрешить». Как только он это сделает, приложение откроется само.', []);
     sessionWatch();
@@ -2541,11 +2559,101 @@ function renderPlayers(){
     const seat = el('span', 'muted', SEATS[i] ? SEATS[i].split('· ')[1] : ('место ' + (i + 1)));
     seat.style.width = '110px';
     wrap.appendChild(seat);
+    if (isHost() && i !== state.host){
+      const bf = el('button', 'btn small');
+      bf.textContent = '❄ Заморозить';
+      bf.onclick = () => freezePlayer(i);
+      wrap.appendChild(bf);
+    }
     box.appendChild(wrap);
   }
+  renderBench();
   renderHostBlock();
   renderProfiles();
   renderTgTarget();
+}
+
+/* ── заморозка игрока: ушёл из-за стола — мест становится меньше, имя в «Замороженных» ── */
+function swapSeats(a, b){
+  const sw = arr => { const t = arr[a]; arr[a] = arr[b]; arr[b] = t; };
+  sw(state.names); sw(state.profiles); sw(state.cur.hands);
+  if (state.host === a) state.host = b; else if (state.host === b) state.host = a;
+}
+function handHasCards(h){ return !!(h && ((h.top && h.top.length) || (h.mid && h.mid.length) || (h.bot && h.bot.length))); }
+async function postJson(url, body){
+  const r = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {}) });
+  let d = null;
+  try{ d = await r.json(); }catch(e){}
+  return d || { ok: false, error: 'HTTP ' + r.status };
+}
+
+async function freezePlayer(i){
+  if (!isHost()){ toast('Заморозить может только ведущий'); return; }
+  if (i === state.host){ toast('Ведущего заморозить нельзя'); return; }
+  if (seats() <= MIN_SEATS){ toast('За столом минимум ' + MIN_SEATS + ' игрока'); return; }
+  if ((state.cur.hands || []).some(handHasCards)){
+    toast('Сначала завершите раздачу: в руках ещё есть карты');
+    return;
+  }
+  const last = seats() - 1;
+  if (i !== last && (state.deals || []).length){
+    toast('Серия идёт — заморозить можно только крайнего игрока (' + escapeHtml(state.names[last] || '') + ')');
+    return;
+  }
+  const name = state.names[i] || ('Игрок ' + (i + 1));
+  try{
+    if (i !== last){
+      const d1 = await postJson('/api/swap', { a: i, b: last });
+      if (!d1.ok){ toast(escapeHtml(d1.error || 'не удалось переставить места')); return; }
+      swapSeats(i, last);
+    }
+    const d2 = await postJson('/api/devices/revoke', { player: last });
+    if (!d2.ok) console.warn('revoke fail', d2);
+  }catch(e){ toast('Сервер недоступен'); return; }
+  const p = state.profiles[last] || { photo: '', tg: '' };
+  state.bench.push({ name: state.names[last], photo: p.photo || '', tg: p.tg || '' });
+  state.seats = last;
+  normalizeState();
+  save(); renderAll(); schedulePush();
+  toast('❄ Заморожено: ' + escapeHtml(name) + ' — за столом ' + seats());
+}
+
+function unfreezePlayer(k){
+  if (!isHost()){ toast('Вернуть за стол может только ведущий'); return; }
+  if (seats() >= MAX_SEATS){ toast('За столом уже максимум — ' + MAX_SEATS); return; }
+  const b = state.bench[k];
+  if (!b) return;
+  state.bench.splice(k, 1);
+  state.seats = seats() + 1;
+  state.names.push(b.name || ('Игрок ' + state.seats));
+  state.profiles.push({ photo: b.photo || '', tg: b.tg || '' });
+  state.cur.hands.push(blankHand());
+  normalizeState();
+  save(); renderAll(); schedulePush();
+  toast('Вернулся за стол: ' + escapeHtml(b.name || ''));
+}
+
+function renderBench(){
+  const panel = $('bench-panel'), box = $('bench-list');
+  if (!panel || !box) return;
+  const rows = state.bench || [];
+  panel.classList.toggle('hidden', !rows.length);
+  box.innerHTML = '';
+  rows.forEach((b, k) => {
+    const row = el('div', 'dev-row');
+    row.innerHTML = '<span class="pchip" style="background:#868e96"></span>' +
+      '<span style="font-weight:700">' + escapeHtml(b.name || 'Игрок') + '</span>' +
+      '<span class="muted">вне стола</span>';
+    const sp = el('span', 'dev-actions');
+    if (isHost()){
+      const btn = el('button', 'btn small');
+      btn.textContent = 'Вернуть';
+      btn.onclick = () => unfreezePlayer(k);
+      sp.appendChild(btn);
+    }
+    row.appendChild(sp);
+    box.appendChild(row);
+  });
 }
 
 function initTgTargetInput(){
@@ -3387,6 +3495,10 @@ async function renderConnect(){
   if (!host){
     return;
   }
+  const nn = $('inv-new-note');
+  if (nn) nn.textContent = seats() >= MAX_SEATS
+    ? 'За столом уже максимум — ' + MAX_SEATS + ' игроков.'
+    : 'Сейчас за столом ' + seats() + ' — станет ' + (seats() + 1) + ', когда он откроет ссылку.';
   const sel = $('inv-player');
   const cur = sel.value;
   sel.innerHTML = '';
@@ -3404,21 +3516,38 @@ async function renderConnect(){
   refreshAllDevices();
 }
 
+function showInviteOut(url, whoText){
+  $('inv-out').classList.remove('hidden');
+  $('inv-link').value = url;
+  $('inv-qr').src = '/api/qr?raw=1&text=' + encodeURIComponent(url) + '&t=' + Date.now();
+  $('inv-note').textContent = 'Приглашение: ' + whoText + '. Одноразовое, живёт 30 минут. Открыть на новом устройстве.';
+}
+
 $('btn-invite').onclick = async () => {
   const v = $('inv-player').value;
   const player = v === 'guest' ? null : parseInt(v, 10);
   const b = $('btn-invite');
   b.disabled = true;
   try{
-    const r = await fetch('/api/invite', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({player: player, label: ''})});
-    const d = await r.json();
+    const d = await postJson('/api/invite', {player: player, label: ''});
     if (!d.ok){ toast(escapeHtml(d.error || 'не вышло')); return; }
-    $('inv-out').classList.remove('hidden');
-    $('inv-link').value = d.url;
-    $('inv-qr').src = '/api/qr?raw=1&text=' + encodeURIComponent(d.url) + '&t=' + Date.now();
-    $('inv-note').textContent = 'Приглашение для «' + (player === null ? 'Гость' : (state.names[player] || ('Игрок ' + (player + 1)))) +
-      '»: одноразовое, живёт 30 минут. Открыть на новом устройстве.';
+    showInviteOut(d.url, player === null ? 'гость (только просмотр)' : (state.names[player] || ('Игрок ' + (player + 1))));
+    refreshAllDevices();
+  }catch(e){ toast('Сервер недоступен'); }
+  finally{ b.disabled = false; }
+};
+
+$('btn-invite-new').onclick = async () => {
+  const slot = seats();
+  if (slot >= MAX_SEATS){ toast('За столом уже максимум — ' + MAX_SEATS); return; }
+  const b = $('btn-invite-new');
+  b.disabled = true;
+  try{
+    const d = await postJson('/api/invite', {player: slot, label: 'Новый игрок'});
+    if (!d.ok){ toast(escapeHtml(d.error || 'не вышло')); return; }
+    showInviteOut(d.url, 'новый игрок (место ' + (slot + 1) + ')');
+    $('inv-note').textContent = 'Когда новый игрок откроет ссылку, за столом станет ' + (slot + 1) +
+      ' игроков (сейчас ' + slot + '). Одноразовое, живёт 30 минут.';
     refreshAllDevices();
   }catch(e){ toast('Сервер недоступен'); }
   finally{ b.disabled = false; }

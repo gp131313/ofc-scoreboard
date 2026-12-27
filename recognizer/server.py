@@ -609,7 +609,12 @@ def accept_invite(code, label=''):
         inv['used'] = now
         dev, token = _add_device(d, inv.get('player'), label or inv.get('label') or '', 'active')
         _dev_save(d)
-        return dict(dev), token, None
+    # приглашение на новый слот («Пригласить нового игрока») — стол расширяется по факту входа
+    try:
+        _grow_state_for(inv.get('player'))
+    except Exception:
+        pass
+    return dict(dev), token, None
 
 
 def claim_device(player, label=''):
@@ -650,6 +655,50 @@ def session_of(handler):
         return dict(dev), tok
 
 
+def _seats_now():
+    """Сколько мест за столом сейчас (из shared state; None — если state ещё нет)."""
+    try:
+        st = load_shared_state().get('state') or {}
+    except Exception:
+        st = {}
+    n = st.get('seats')
+    return n if isinstance(n, int) and not isinstance(n, bool) else None
+
+
+def _grow_state_for(player):
+    """Приглашение на слот за пределами стола расширяет стол: мест становится player+1."""
+    if not isinstance(player, int) or isinstance(player, bool) or not (0 <= player < MAX_SEATS):
+        return False
+    with STATE_LOCK:
+        d = load_shared_state()
+        st = d.get('state')
+        if not isinstance(st, dict):
+            return False
+        seats = st.get('seats') if isinstance(st.get('seats'), int) and not isinstance(st.get('seats'), bool) else MIN_SEATS
+        if player < seats:
+            return False
+        new_seats = min(max(player + 1, MIN_SEATS), MAX_SEATS)
+        names = list(st.get('names') or [])
+        while len(names) < new_seats:
+            names.append('Игрок %d' % (len(names) + 1))
+        profiles = list(st.get('profiles') or [])
+        while len(profiles) < new_seats:
+            profiles.append({'photo': '', 'tg': ''})
+        cur = st.get('cur') if isinstance(st.get('cur'), dict) else {}
+        hands = list(cur.get('hands') or [])
+        while len(hands) < new_seats:
+            hands.append({'top': [], 'mid': [], 'bot': []})
+        st['seats'] = new_seats
+        st['names'] = names[:new_seats]
+        st['profiles'] = profiles[:new_seats]
+        cur['hands'] = hands[:new_seats]
+        st['cur'] = cur
+        d['state'] = st
+        d['rev'] = int(d.get('rev') or 0) + 1
+        save_shared_state(d)
+    return True
+
+
 def _host_of_state():
     try:
         st = load_shared_state().get('state') or {}
@@ -666,6 +715,11 @@ def auth(handler, need_host=False, allow_guest=True):
         return None, 401, {'ok': False, 'error': 'устройство не привязано — попросите ведущего пригласить', 'need_invite': True}
     if dev.get('status') != 'active':
         return None, 403, {'ok': False, 'error': 'устройство ожидает подтверждения ведущего', 'pending': True}
+    pl = dev.get('player')
+    seats = _seats_now()
+    if isinstance(pl, int) and not isinstance(pl, bool) and seats is not None and pl >= seats:
+        return None, 403, {'ok': False, 'away': True, 'player': pl,
+                           'error': 'игрок вне стола — место убрано; попросите ведущего вернуть за стол'}
     if not allow_guest and dev.get('player') is None:
         return None, 403, {'ok': False, 'error': 'гость — только просмотр'}
     if need_host and _host_of_state() != dev.get('player'):
@@ -677,10 +731,13 @@ def public_devices(d=None):
     d = d or _dev_load()
     now = int(time.time())
     out = []
+    seats = _seats_now()
     for x in d.get('devices') or []:
-        out.append({'id': x.get('id'), 'player': x.get('player'), 'label': x.get('label') or '',
+        pl = x.get('player')
+        away = bool(isinstance(pl, int) and not isinstance(pl, bool) and seats is not None and pl >= seats)
+        out.append({'id': x.get('id'), 'player': pl, 'label': x.get('label') or '',
                     'status': x.get('status') or 'active', 'created': x.get('created') or 0,
-                    'last': x.get('last') or 0})
+                    'last': x.get('last') or 0, 'away': away})
     out.sort(key=lambda x: (x['status'] != 'pending', x['created']))
     return out
 
@@ -726,7 +783,7 @@ def shared_state_post(body, dev):
                 new_hand = new_hands[j] if j < len(new_hands) else None
                 if _hand_sig(old_hand) != _hand_sig(new_hand):
                     return 403, {'ok': False, 'error': 'нельзя менять чужой расклад', 'rev': cur['rev'], 'state': cur_state}
-            protected = ('deals', 'closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat')
+            protected = ('deals', 'closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat', 'bench')
             if any(new_state.get(k) != cur_state.get(k) for k in protected):
                 return 403, {'ok': False, 'error': 'эти поля меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
         # Защита от копий раунда: одна и та же раздача (те же карты и очки)
@@ -860,7 +917,10 @@ class Handler(BaseHTTPRequestHandler):
             if dev is None:
                 # 200 с флагами — клиенту так проще: нужна привязка / ждём подтверждения
                 out = {'ok': False, 'error': err.get('error')}
-                if err.get('pending'):
+                if err.get('away'):
+                    out['away'] = True
+                    out['player'] = err.get('player')
+                elif err.get('pending'):
                     out['pending'] = True
                 else:
                     out['need_invite'] = True
@@ -943,6 +1003,35 @@ class Handler(BaseHTTPRequestHandler):
             code_v, url = create_invite(pl, body.get('label') or '')
             self._send(200, {'ok': True, 'code': code_v, 'url': url, 'player': pl, 'ttl': INVITE_TTL})
             return
+        if self.path.startswith('/api/swap'):
+            # перестановка мест (заморозка не крайнего игрока): устройства меняют игрока вместе с местом
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            a, b = body.get('a'), body.get('b')
+            if not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x < MAX_SEATS for x in (a, b)):
+                self._send(400, {'ok': False, 'error': 'a и b — 0..7'})
+                return
+            with DEV_LOCK:
+                d = _dev_load()
+                for x in d['devices']:
+                    if x.get('player') == a:
+                        x['player'] = b
+                    elif x.get('player') == b:
+                        x['player'] = a
+                for i in d['invites']:
+                    if i.get('player') == a:
+                        i['player'] = b
+                    elif i.get('player') == b:
+                        i['player'] = a
+                _dev_save(d)
+            self._send(200, {'ok': True, 'devices': public_devices()})
+            return
         if self.path.startswith('/api/devices/approve'):
             dev, code, err = auth(self, need_host=True)
             if dev is None:
@@ -973,14 +1062,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {'ok': False, 'error': e})
                 return
             did = str(body.get('id') or '')
-            with DEV_LOCK:
-                d = _dev_load()
-                before = len(d['devices'])
-                d['devices'] = [x for x in d['devices'] if x.get('id') != did]
-                if len(d['devices']) == before:
-                    self._send(404, {'ok': False, 'error': 'устройство не найдено'})
-                    return
-                _dev_save(d)
+            pl = body.get('player')
+            if did:
+                with DEV_LOCK:
+                    d = _dev_load()
+                    before = len(d['devices'])
+                    d['devices'] = [x for x in d['devices'] if x.get('id') != did]
+                    if len(d['devices']) == before:
+                        self._send(404, {'ok': False, 'error': 'устройство не найдено'})
+                        return
+                    _dev_save(d)
+            elif isinstance(pl, int) and not isinstance(pl, bool):
+                # «Заморозить игрока»: снимаем все устройства этого места
+                with DEV_LOCK:
+                    d = _dev_load()
+                    d['devices'] = [x for x in d['devices'] if x.get('player') != pl]
+                    _dev_save(d)
+            else:
+                self._send(400, {'ok': False, 'error': 'нужен id устройства или player'})
+                return
             self._send(200, {'ok': True, 'devices': public_devices()})
             return
         if self.path.startswith('/api/state'):
