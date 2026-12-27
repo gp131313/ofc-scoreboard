@@ -593,7 +593,7 @@ def create_invite(player, label=''):
     return code, base.rstrip('/') + '/#invite=' + code
 
 
-def accept_invite(code, label=''):
+def accept_invite(code, label='', th=None):
     """Гасит приглашение и создаёт активное устройство. Возвращает (dev, token, error)."""
     code = (code or '').strip()
     now = int(time.time())
@@ -607,7 +607,11 @@ def accept_invite(code, label=''):
         if inv.get('exp', 0) <= now:
             return None, None, 'приглашение истекло — попросите новое'
         inv['used'] = now
-        dev, token = _add_device(d, inv.get('player'), label or inv.get('label') or '', 'active')
+        # тот же браузер уже имеет запись (pending после claim или старое устройство) —
+        # переиспользуем её, иначе в списке появятся два устройства на одном телефоне
+        dev, token = _reuse_device(d, th, inv.get('player'), label or inv.get('label') or '', 'active')
+        if dev is None:
+            dev, token = _add_device(d, inv.get('player'), label or inv.get('label') or '', 'active')
         _dev_save(d)
     # приглашение на новый слот («Пригласить нового игрока») — стол расширяется по факту входа
     try:
@@ -617,13 +621,49 @@ def accept_invite(code, label=''):
     return dict(dev), token, None
 
 
-def claim_device(player, label=''):
+def _cookie_th(handler):
+    """sha256 токена из cookie запроса (или None). Нужен, чтобы вход по ПИН/приглашению
+    переиспользовал запись того же браузера, а не плодил в списке устройства-дубли."""
+    raw = handler.headers.get('Cookie') or ''
+    for part in raw.split(';'):
+        k, _, v = part.strip().partition('=')
+        if k == COOKIE_NAME and v.strip():
+            return _th(v.strip())
+    return None
+
+
+def _reuse_device(d, th, player, label, status):
+    """Переиспользовать запись устройства этого браузера (по cookie): обновить привязку
+    и выдать новый токен. Возвращает (dev, token) или (None, None), если записи нет."""
+    if not th:
+        return None, None
+    dev = next((x for x in d['devices'] if x.get('th') == th), None)
+    if not dev:
+        return None, None
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    dev['th'] = _th(token)
+    dev['player'] = player
+    dev['label'] = (label or dev.get('label') or '').strip()[:60]
+    dev['status'] = status
+    dev['created'] = now
+    dev['last'] = now
+    return dev, token
+
+
+def claim_device(player, label='', th=None):
     """Запрос на привязку уже играющего устройства — ждёт подтверждения ведущего."""
     now = int(time.time())
     with DEV_LOCK:
         d = _dev_load()
         d['devices'] = [x for x in d['devices'] if not (x.get('status') == 'pending' and now - int(x.get('created') or 0) > 24 * 3600)]
-        dev, token = _add_device(d, player, label, 'pending')
+        # уже активное устройство этого браузера не понижаем до pending и не дублируем
+        cur = next((x for x in d['devices'] if th and x.get('th') == th), None)
+        if cur is not None and cur.get('status') == 'active':
+            return dict(cur), None
+        dev, token = _reuse_device(d, th, player, label, 'pending')
+        if dev is None:
+            dev, token = _add_device(d, player, label, 'pending')
         _dev_save(d)
         return dict(dev), token
 
@@ -678,11 +718,13 @@ def pin_check(pin, ip=''):
     return False, 'неверный ПИН', 0
 
 
-def pin_login(player, label=''):
+def pin_login(player, label='', th=None):
     """Активное устройство, привязанное к выбранному игроку (player=None — гость)."""
     with DEV_LOCK:
         d = _dev_load()
-        dev, token = _add_device(d, player, label, 'active')
+        dev, token = _reuse_device(d, th, player, label, 'active')
+        if dev is None:
+            dev, token = _add_device(d, player, label, 'active')
         _dev_save(d)
     return dict(dev), token
 
@@ -1046,7 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(pl, int) and seats is not None and pl >= seats:
                 self._send(400, {'ok': False, 'error': 'место %d не за столом (сейчас мест: %d)' % (pl, seats)})
                 return
-            dev, token = pin_login(pl, body.get('label') or '')
+            dev, token = pin_login(pl, body.get('label') or '', th=_cookie_th(self))
             self._cookie(token)
             self._send(200, {'ok': True, 'player': dev.get('player'), 'label': dev.get('label') or '',
                              'id': dev.get('id'),
@@ -1057,7 +1099,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self._send(400, {'ok': False, 'error': err})
                 return
-            dev, token, err = accept_invite(body.get('code'), body.get('label') or '')
+            dev, token, err = accept_invite(body.get('code'), body.get('label') or '', th=_cookie_th(self))
             if err:
                 self._send(404, {'ok': False, 'error': err})
                 return
@@ -1074,8 +1116,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(pl, int) or isinstance(pl, bool) or not (0 <= pl < MAX_SEATS):
                 self._send(400, {'ok': False, 'error': 'player — 0..7'})
                 return
-            dev, token = claim_device(pl, body.get('label') or '')
-            self._cookie(token)
+            dev, token = claim_device(pl, body.get('label') or '', th=_cookie_th(self))
+            if token:
+                self._cookie(token)
             self._send(200, {'ok': True, 'pending': True, 'player': dev.get('player'), 'id': dev.get('id')})
             return
         if self.path.startswith('/api/invite'):
