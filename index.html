@@ -338,7 +338,8 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   .slot-empty{width:40px; height:56px;}
   .ah-line .card.inline{max-width:36px;}
   .ah-line .rlab{width:46px; font-size:8.5px;}
-  .stbl th, .stbl td{padding:6px 5px;}
+  .stbl{font-size:13px;}
+  .stbl th, .stbl td{padding:6px 4px;}
 }
 </style>
 </head>
@@ -621,7 +622,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v72';
+const APP_VERSION = 'ofc-v73';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2134,7 +2135,7 @@ function renderStats(){
   h += '</tbody></table></div></div>';
 
   // ── Игроки
-  const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: null, wins: 0}));
+  const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: null, bs: null, wins: 0}));
   series.forEach(x => {
     for (let i = 0; i < N; i++){
       if (!(x.totals && i < x.totals.length)) continue;
