@@ -208,8 +208,12 @@ button{font-family:inherit;}
 .card.mine{outline:2px solid #7fd487; background:linear-gradient(160deg,#f0fbf2 0%,#d5ecd8 100%);}
 .card .r10{font-size:.82em; letter-spacing:-.6px;}
 .card .cc{position:absolute; top:1px; right:2px; font-size:10px; font-weight:800; color:#cfe3ff; background:rgba(0,0,0,.5); border-radius:6px; padding:0 3px; line-height:14px; z-index:2;}
-.card.inline{width:42px; height:58px; font-size:14px;}
-.card.inline .cr{font-size:12px;} .card.inline .cs{font-size:9.5px;} .card.inline .cm{font-size:1.7em;}
+/* расклады: крупные номинал и масть по центру — читаемость важнее «настоящей» карты */
+.card.inline{width:42px; height:58px; font-size:22px; justify-content:center; align-items:center;}
+.card.inline .ci{position:static; top:auto; left:auto; flex-direction:column; align-items:center; justify-content:center; gap:1px;}
+.card.inline .cr{font-size:22px; font-weight:900; letter-spacing:-1px;}
+.card.inline .cs{font-size:20px; margin-top:0; line-height:1;}
+.card.inline .cm{display:none;}
 .deck{display:grid; grid-template-columns:repeat(13,1fr); gap:5px; margin-top:6px;}
 .deck .card{width:100%; height:auto; aspect-ratio:46/64; max-width:62px; justify-self:center; font-size:clamp(11px,1.7vw,16px);}
 /* статус */
@@ -337,6 +341,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   .card .cr{font-size:12px;} .card .cs{font-size:9.5px;} .card .cm{font-size:1.7em; opacity:.3;}
   .slot-empty{width:40px; height:56px;}
   .ah-line .card.inline{max-width:36px;}
+  .card.inline .cr{font-size:18px;} .card.inline .cs{font-size:17px;}
   .ah-line .rlab{width:46px; font-size:8.5px;}
   .stbl{font-size:13px;}
   .stbl th, .stbl td{padding:6px 4px;}
@@ -622,7 +627,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v73';
+const APP_VERSION = 'ofc-v74';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
