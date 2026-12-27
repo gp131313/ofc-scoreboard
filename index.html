@@ -714,7 +714,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v91';
+const APP_VERSION = 'ofc-v92';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1538,9 +1538,9 @@ function applyRole(){
   else if (who && who.type === 'player' && !host) state.cur.active = who.idx;
   const hint = $('all-hint');
   if (hint) hint.textContent = guest ? 'Режим просмотра: «Гость».' :
-    (host ? 'Ведущий: можно менять расклады всех игроков. Тап по карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.' :
-      (who && who.type === 'player' ? 'Тап по своей карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.' :
-        'Тап по карте — убрать её. Правка карт — кнопка «Ручной ввод карт» внизу.'));
+    (host ? 'Ведущий: можно менять расклады всех игроков. Тап по карте — заменить её или убрать.' :
+      (who && who.type === 'player' ? 'Тап по своей карте — заменить её или убрать.' :
+        'Тап по карте — заменить её или убрать.'));
   renderAll();
 }
 
@@ -1622,11 +1622,73 @@ function cardText(c){
 
 function lineWord(ln){ return {top: 'верх', mid: 'средняя', bot: 'низ'}[ln] || ln; }
 
+/* Общий выбор карты: тап по карте в раскладе → «какая должна быть» (масть → ранг),
+   либо «Убрать карту». onPick(card) / onRemove() — что сделать с выбором. */
+let pkCtx = null;
+function pickCard(cur, onPick, onRemove, title){
+  pkCtx = { cur: cur, onPick: onPick, onRemove: onRemove, title: title || 'Карта в раскладе' };
+  pickCardSuit();
+}
+function pickCardSuit(){
+  const p = pkCtx;
+  if (!p) return;
+  let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
+  h += '<p class="muted" style="margin-bottom:10px">Какая карта должна стоять? Выберите масть:</p><div class="rc-pick-grid">';
+  ['s', 'h', 'd', 'c'].forEach(s => {
+    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[s] ? ' red' : '') + '" data-s="' + s + '">' + SUITS[s] + '</button>';
+  });
+  h += '</div><div class="row modal-actions">' +
+    (p.onRemove ? '<button class="btn" id="pk-remove">Убрать карту</button>' : '') +
+    '<button class="btn" id="pk-cancel">Отмена</button></div>';
+  openModal(h);
+  document.querySelectorAll('.rc-pick-btn[data-s]').forEach(b => b.onclick = () => pickCardRank(b.dataset.s));
+  const rb = $('pk-remove');
+  if (rb) rb.onclick = () => { const f = pkCtx && pkCtx.onRemove; pkCtx = null; closeModal(); if (f) f(); };
+  $('pk-cancel').onclick = () => { pkCtx = null; closeModal(); };
+}
+function pickCardRank(suit){
+  const p = pkCtx;
+  if (!p) return;
+  const ranks = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
+  let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
+  h += '<p class="muted" style="margin-bottom:10px">Выберите ранг, масть <b class="' + (RED_SUITS[suit] ? 'red' : '') + '">' + SUITS[suit] + '</b>:</p>';
+  h += '<div class="rc-pick-grid ranks">';
+  ranks.forEach(r => {
+    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[suit] ? ' red' : '') + '" data-r="' + r + '">' +
+      (r === 'T' ? '10' : r) + SUITS[suit] + '</button>';
+  });
+  h += '</div><div class="row modal-actions"><button class="btn" id="pk-back">Назад</button>' +
+    (p.onRemove ? '<button class="btn" id="pk-remove">Убрать карту</button>' : '') + '</div>';
+  openModal(h);
+  document.querySelectorAll('.rc-pick-btn[data-r]').forEach(b => b.onclick = () => {
+    const card = b.dataset.r + suit;
+    const f = pkCtx && pkCtx.onPick;
+    pkCtx = null;
+    closeModal();
+    if (f) f(card);
+  });
+  $('pk-back').onclick = () => pickCardSuit();
+  const rb = $('pk-remove');
+  if (rb) rb.onclick = () => { const f = pkCtx && pkCtx.onRemove; pkCtx = null; closeModal(); if (f) f(); };
+}
+
+/* Запись об исправлении расклада в журнал раздачи (кто, что, где). */
+function pushFix(f){
+  if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
+  state.cur.fixes.push(Object.assign({
+    ts: Date.now(),
+    by: isHost() ? 'ведущий' : (who && who.type === 'player' ? state.names[who.idx] : '—'),
+    byIdx: isHost() ? -1 : (who && who.type === 'player' ? who.idx : -1)
+  }, f));
+}
+
 function fixLineHtml(f, withTarget){
   return '<div class="fix-line">' +
     '<span class="fix-who">' + escapeHtml(f.by || '—') + '</span> исправил' +
     (withTarget ? ' <b>' + escapeHtml(state.names[f.target] || ('игрока ' + (f.target + 1))) + '</b>' : '') +
-    ': ' + lineWord(f.line) + ' − <b>' + cardText(f.card) + '</b>' +
+    ': ' + lineWord(f.line) + (f.action === 'edit'
+      ? ' <b>' + cardText(f.card) + '</b> → <b>' + cardText(f.to) + '</b>'
+      : ' − <b>' + cardText(f.card) + '</b>') +
     ' <span class="muted">' + fmtClock(f.ts) + '</span></div>';
 }
 
@@ -1837,17 +1899,23 @@ function renderAllHands(){
         b.onclick = (e) => {
           e.stopPropagation();
           if (!canEdit(i)) return;
-          const k = h[ln].indexOf(c);
-          if (k >= 0) h[ln].splice(k, 1);
-          handsChanged();
-          if (!Array.isArray(state.cur.fixes)) state.cur.fixes = [];
-          state.cur.fixes.push({
-            ts: Date.now(),
-            by: isHost() ? 'ведущий' : (who && who.type === 'player' ? state.names[who.idx] : '—'),
-            byIdx: isHost() ? -1 : (who && who.type === 'player' ? who.idx : -1),
-            target: i, line: ln, card: c, action: 'del'
-          });
-          save(); renderDeal();
+          // тап по карте — меню: заменить на правильную (масть → ранг) или убрать
+          pickCard(c, (nc) => {
+            if (nc === c) return;
+            const k = h[ln].indexOf(c);
+            if (k < 0) return;
+            h[ln][k] = nc;
+            handsChanged();
+            pushFix({ target: i, line: ln, card: c, to: nc, action: 'edit' });
+            save(); renderDeal();
+            toast('Заменено: ' + cardText(c) + ' → ' + cardText(nc));
+          }, () => {
+            const k = h[ln].indexOf(c);
+            if (k >= 0) h[ln].splice(k, 1);
+            handsChanged();
+            pushFix({ target: i, line: ln, card: c, action: 'del' });
+            save(); renderDeal();
+          }, 'Карта в раскладе');
         };
         row.appendChild(b);
       });
@@ -1950,10 +2018,23 @@ function renderDeal(){
       b.dataset.card = c;
       b.onclick = (e) => {
         e.stopPropagation();
-        const idx = h[ln].indexOf(c);
-        if (idx >= 0) h[ln].splice(idx, 1);
-        handsChanged();
-        state.cur.line = ln; save(); renderDeal();
+        // тап по карте — меню: заменить на правильную (масть → ранг) или убрать
+        pickCard(c, (nc) => {
+          if (nc === c) return;
+          const idx = h[ln].indexOf(c);
+          if (idx < 0) return;
+          h[ln][idx] = nc;
+          handsChanged();
+          pushFix({ target: state.cur.active, line: ln, card: c, to: nc, action: 'edit' });
+          state.cur.line = ln; save(); renderDeal();
+          toast('Заменено: ' + cardText(c) + ' → ' + cardText(nc));
+        }, () => {
+          const idx = h[ln].indexOf(c);
+          if (idx >= 0) h[ln].splice(idx, 1);
+          handsChanged();
+          pushFix({ target: state.cur.active, line: ln, card: c, action: 'del' });
+          state.cur.line = ln; save(); renderDeal();
+        }, 'Карта в раскладе');
       };
       box.appendChild(b);
     });
@@ -2004,8 +2085,8 @@ function renderDeck(){
   const mineCnt = (c) => ['top', 'mid', 'bot'].reduce((n, ln) => n + h[ln].filter(x => x === c).length, 0);
   const hint = $('deck-hint');
   if (hint) hint.textContent = li > 1
-    ? 'двойная колода: до 2 копий каждой карты; убрать карту — тапом по карте в раскладе'
-    : 'тап по карте — добавить в активную линию';
+    ? 'двойная колода: до 2 копий; тап по карте в раскладе — заменить или убрать'
+    : 'тап по карте в колоде — добавить; тап по карте в раскладе — заменить или убрать';
 
   ['s', 'h', 'd', 'c'].forEach(s => {
     for (let r = 0; r < 13; r++){
@@ -3196,7 +3277,7 @@ function showRecognized(d){
   }
   html += '<p class="muted" style="margin-top:0">' + (meTag !== null
     ? 'Вы — <b>' + escapeHtml(state.names[meTag]) + '</b>. Ваш расклад отмечен галочкой — применится только он.'
-    : 'Вы — <b>' + escapeHtml(state.names[hostIdx]) + '</b>, ведущий. Расклады разложены по своим местам относительно вас — поправьте в списках, если не так. После «Заполнить» карты встанут в текущую раздачу — там любую карту можно убрать тапом и поправить из колоды.') + '</p>';
+    : 'Вы — <b>' + escapeHtml(state.names[hostIdx]) + '</b>, ведущий. Расклады разложены по своим местам относительно вас — поправьте в списках, если не так. После «Заполнить» карты встанут в текущую раздачу — там тап по карте в раскладе открывает замену (масть → ранг) или убирает её.') + '</p>';
   if (meTag !== null && !mineMatch){
     html += '<div class="err" style="margin-bottom:8px">На фото несколько раскладов, и ваш среди них не опознан — снимите свой расклад отдельно.</div>';
   }
@@ -3209,7 +3290,7 @@ function showRecognized(d){
   }
   html += '<div id="recog-dupes"></div>';
   html += '<p class="muted" style="margin:-2px 0 10px;font-size:13px">Карта распознана неверно? Нажмите на неё — выберите правильную. ' +
-    'После «Заполнить» любую карту тоже можно убрать тапом и поставить из колоды.</p>';
+    'После «Заполнить» тап по карте в раскладе тоже открывает замену.</p>';
   html += '<div class="recog-grid">';
   players.forEach((p, i) => {
     const meNow = meTag;
