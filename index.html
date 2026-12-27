@@ -223,6 +223,15 @@ button{font-family:inherit;}
 .card.inline .cm{display:none;}
 .deck{display:grid; grid-template-columns:repeat(13,1fr); gap:5px; margin-top:6px;}
 .deck .card{width:100%; height:auto; aspect-ratio:46/64; max-width:62px; justify-self:center; font-size:clamp(11px,1.7vw,16px);}
+/* колода ручного ввода — те же крупные знаки по центру, что и в раскладах (масштаб от ширины карты) */
+.deck .card{container-type:inline-size;}
+.deck .card .ci{position:static; top:auto; left:auto; flex-direction:column; align-items:center; justify-content:center; gap:1px;}
+.deck .card .cr{font-size:clamp(11px,48cqw,30px); font-weight:900; letter-spacing:-1px;}
+.deck .card .cs{font-size:clamp(10px,44cqw,27px); margin-top:0; line-height:1;}
+.deck .card .cm{display:none;}
+/* двойная колода: бейдж «×N» в углу — знак чуть меньше, чтобы не налезал */
+.deck .card:has(.cc) .cr{font-size:clamp(10px,40cqw,24px);}
+.deck .card:has(.cc) .cs{font-size:clamp(9px,36cqw,22px);}
 /* статус */
 .status{margin:8px 0; padding:10px 12px; border-radius:12px; background:var(--panel); border:1px solid var(--line);
   font-size:14px; line-height:1.45;}
@@ -680,7 +689,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v80';
+const APP_VERSION = 'ofc-v81';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
