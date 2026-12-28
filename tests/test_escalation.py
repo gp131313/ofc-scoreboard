@@ -91,6 +91,12 @@ res, prog, calls = run([good], ([], 0.0, []))
 check('T1 чистая первая ступень: tries=1, escalated=False, path whole',
       res.get('tries') == 1 and res.get('escalated') is False and res.get('path') == 'whole', res)
 check('T1b одна ступень, прогресс: 1 стадия', len(calls) == 1 and len(prog) >= 1, (calls, prog))
+check('T1c в ответе след лестницы: first_model/model/models/attempts/verify_model',
+      res.get('first_model') == srv.MODEL_TITLES.get(srv.MODEL)
+      and res.get('model') == srv.MODEL_TITLES.get(srv.MODEL)
+      and res.get('models') == [srv.MODEL_TITLES.get(srv.MODEL)]
+      and [a.get('result') for a in (res.get('attempts') or [])] == ['ok']
+      and res.get('verify_model') == srv.MODEL_TITLES.get(srv.MODEL_VERIFY), res)
 
 # T2: дубль на первой ступени -> эскалация до 3-й (другая модель), там чисто
 bad = whole_of(ph(0), ph(0, bad_card=DECK[0]))     # дубль 2s в обеих руках? нет — одна рука с 2s
@@ -103,6 +109,11 @@ check('T2b ступени: MODEL t0 -> MODEL t0.35 -> MODEL_ALT t0',
 check('T2c прогресс сообщает о проблемах и о попытках',
       any(p.get('problems') for p in prog) and prog[-1].get('try') == 3, prog)
 check('T2d в ответе нет проблем в руках', srv._problem_score(res['players'], 1, None) == 0, res['players'])
+check('T2e след лестницы: 2 ступени с проблемами, ответила другая модель',
+      [a.get('result') for a in res['attempts']] == ['problems', 'problems', 'ok']
+      and res['model'] == srv.MODEL_TITLES.get(srv.MODEL_ALT)
+      and res['models'] == [srv.MODEL_TITLES.get(srv.MODEL)] * 2 + [srv.MODEL_TITLES.get(srv.MODEL_ALT)],
+      res.get('attempts'))
 
 # T3: все ступени с проблемами -> вернуть лучшее + предупреждение, tries=5
 res, prog, calls = run([dup1, dup1, dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, ['дубль']))
@@ -111,6 +122,10 @@ check('T3 лестница исчерпана: tries=5, escalated=True',
 check('T3b в warnings есть предупреждение об эскалации',
       any('эскалация не дала чистого результата' in w for w in (res.get('warnings') or [])), res.get('warnings'))
 check('T3c ступени: 3 whole + 2 crops', len(calls) == 5 and calls[-1][0] == 'crops' and calls[-1][2] == 0.4, calls)
+check('T3d в attempts 5 записей, последняя — кропы с проблемами',
+      len(res['attempts']) == 5 and res['attempts'][-1].get('mode') == 'crops'
+      and res['attempts'][-1].get('result') == 'problems' and (res['attempts'][-1].get('problems') or 0) > 0,
+      res.get('attempts'))
 
 # T4: whole ничего не нашёл -> эскалация доходит до crops и там чистая рука
 res, prog, calls = run([None, None, None], (as_result(ph(0)), 0.5, []))
@@ -246,6 +261,15 @@ st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 1, 'job': 'jT15'})
 check('T15 again с job по сохранённому фото -> 202', st == 202, (st, d))
 j = wait_job('jT15')
 check('T15b результат again в job.result', bool((j.get('result') or {}).get('players')), j)
+
+st, d = req('GET', '/api/recognize/stats', 'tok1')
+check('T16 stats: 200, периоды и разбивка по первой модели',
+      st == 200 and d.get('ok') is True and bool(d.get('all')) and 'today' in d
+      and 'by_first_model' in d and any(s.get('no') == 1 for s in (d.get('ladder_alt') or [])), (st, d))
+st, d = req('GET', '/api/recognize/stats', 'tok9')
+check('T16b stats гостю -> 200', st == 200 and d.get('ok') is True, (st, d))
+st, d = req('GET', '/api/recognize/stats', None)
+check('T16c stats без токена -> 401', st == 401, (st, d))
 
 httpd.shutdown()
 shutil.rmtree(SDIR, ignore_errors=True)

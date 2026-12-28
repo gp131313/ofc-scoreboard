@@ -178,7 +178,7 @@ def _recognize_job_run(job, raw, taken, alt, dev, t0, ip):
                'taken': len(taken or []),
                'warnings': res.get('warnings') or [],
                'seconds': res.get('seconds'), 'cost': res.get('cost'),
-               'wall': round(time.time() - t0, 1)})
+               'wall': round(time.time() - t0, 1), **_recog_trace(res)})
     _job_set(job, done=True, seconds=res.get('seconds'), path=res.get('path'),
              tries=res.get('tries'), stage='готово', problems=0, result=res)
 
@@ -200,12 +200,19 @@ def _recognize_again_job_run(job, slot, taken2, dev, who):
     log_event({'event': 'recognize_again', 'slot': slot, 'by': who, 'code': code,
                'path': res.get('path'), 'tries': res.get('tries'),
                'warnings': res.get('warnings') or [], 'seconds': res.get('seconds'),
-               'cost': res.get('cost')})
+               'cost': res.get('cost'), **_recog_trace(res)})
     if code == 200:
         _job_set(job, done=True, seconds=res.get('seconds'), path=res.get('path'),
                  tries=res.get('tries'), stage='готово', problems=0, result=res)
     else:
         _job_set(job, done=True, error=res.get('error') or ('код %s' % code))
+
+
+def _recog_trace(res):
+    """Поля следа лестницы для журнала: первая модель, модель-победитель, перебранные ступени."""
+    return {'first_model': res.get('first_model'), 'model': res.get('model'),
+            'models': res.get('models'), 'verify_model': res.get('verify_model'),
+            'attempts': res.get('attempts')}
 
 
 def log_event(rec):
@@ -217,6 +224,76 @@ def log_event(rec):
             f.write(json.dumps(rec, ensure_ascii=False) + '\n')
     except Exception:
         pass
+
+
+def _recogs():
+    """Все записи журнала о распознаваниях (без служебных событий)."""
+    rows = []
+    try:
+        with open(LOG_PATH, 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if r.get('event') in ('recognize', 'recognize_again'):
+                    rows.append(r)
+    except Exception:
+        pass
+    return rows
+
+
+def _recog_agg(rows):
+    """Сводка по пачке записей: сколько, чисто с первой, эскалаций, с замечаниями, время, цена."""
+    n = len(rows)
+    if not n:
+        return None
+    clean1 = sum(1 for r in rows if (r.get('tries') or 1) == 1 and not r.get('warnings'))
+    esc = sum(1 for r in rows if (r.get('tries') or 1) > 1)
+    war = sum(1 for r in rows if r.get('warnings'))
+    cost = sum(float(r.get('cost') or 0) for r in rows)
+    sec = sum(float(r.get('seconds') or 0) for r in rows)
+    return {'n': n, 'clean1': clean1, 'clean1_pct': round(100.0 * clean1 / n, 1),
+            'escalated': esc, 'warned': war, 'warned_pct': round(100.0 * war / n, 1),
+            'cost': round(cost, 2), 'avg_cost': round(cost / n, 2),
+            'avg_seconds': round(sec / n, 1)}
+
+
+def recognize_stats(days=30):
+    """Сводка по журналу распознаваний: за сегодня / 7 дней / всё и по моделям.
+
+    Модели пишутся с ofc-v105 (first_model — кто читал первым, model — кто дал ответ,
+    attempts — перебранные ступени); у старых записей их нет — они идут в «не записано».
+    """
+    rows = _recogs()
+    now = time.time()
+    today = time.strftime('%Y-%m-%d 00:00:00', time.localtime(now))
+    week = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - 7 * 86400))
+    by_first, by_win = {}, {}
+    for r in rows:
+        by_first.setdefault(r.get('first_model') or 'не записано', []).append(r)
+        if r.get('model'):
+            by_win.setdefault(r['model'], []).append(r)
+
+    def ladder(has_alt):
+        return [{'no': i + 1, 'label': s['label'], 'model': s['model'], 'est': s['est']}
+                for i, s in enumerate(_ladder_steps(_escalation_ladder(has_alt)))]
+
+    return {'ok': True,
+            'first_model_now': MODEL_TITLES.get(MODEL, MODEL),
+            'verify_now': MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY),
+            'ladder_alt': ladder(True), 'ladder_single': ladder(False),
+            'all': _recog_agg(rows),
+            'week': _recog_agg([r for r in rows if (r.get('ts') or '') >= week]),
+            'today': _recog_agg([r for r in rows if (r.get('ts') or '') >= today]),
+            'by_first_model': {k: _recog_agg(v) for k, v in
+                               sorted(by_first.items(), key=lambda kv: -len(kv[1]))},
+            'by_win_model': {k: _recog_agg(v) for k, v in
+                             sorted(by_win.items(), key=lambda kv: -len(kv[1]))},
+            'log_rows': len(rows)}
 
 
 NAMES_PATH = os.path.join(STATE_DIR, 'ofc-names.json')
@@ -882,10 +959,31 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             im_alt = None
     ladder = _escalation_ladder(im_alt is not None)
     steps_list = _ladder_steps(ladder)
+    first_model = MODEL_TITLES.get(ladder[0][1], ladder[0][1])
     cost_box = [0.0]
     warnings = []
     best = None          # (проблем, результат, путь, pls, deck_limit) — лучшая попытка
     tried = 0
+    attempts = []        # пройденные ступени: [{no, model, label, mode, result, seconds}]
+    win_model = {'m': ''}
+
+    def att(no, model, label, mode, result, step_t0, problems=None):
+        """Запомнить попытку (ступень лестницы) для ответа и журнала."""
+        rec = {'no': no, 'model': MODEL_TITLES.get(model, model or ''), 'label': label,
+               'mode': mode, 'result': result,
+               'seconds': round(time.time() - (step_t0 or t0), 1)}
+        if problems is not None:
+            rec['problems'] = problems
+        attempts.append(rec)
+
+    def _finish(d):
+        """Добавить к ответу след лестницы: модель-победитель, все модели и попытки."""
+        d['model'] = win_model['m'] or (attempts[-1]['model'] if attempts else first_model)
+        d['first_model'] = first_model
+        d['models'] = [a['model'] for a in attempts]
+        d['attempts'] = attempts
+        d['verify_model'] = MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY)
+        return d
 
     def cost_add(c):
         cost_box[0] += c
@@ -905,7 +1003,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         except Exception:
             pass
 
-    def clean_result(result, deck_limit, pls=None, path='whole', stage='', cur_im=None):
+    def clean_result(result, deck_limit, pls=None, path='whole', stage='', cur_im=None, model=None):
         """0 проблем -> верификация мастей и готовый ответ; иначе None."""
         sc = _problem_score(result, deck_limit, taken)
         if sc:
@@ -916,6 +1014,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             warnings.extend(w3)
             if fixes:
                 log_event({'event': 'suit_fixes', 'fixes': fixes})
+        win_model['m'] = MODEL_TITLES.get(model, model or '')
         return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': path,
                 'tries': tried, 'escalated': tried > 2,
                 'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}, 0
@@ -939,22 +1038,28 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                            'error': '%s: %s' % (type(e).__name__, e),
                            'raw': ' '.join((getattr(e, 'raw', '') or '').split())[:400]})
                 warnings.append('%s: %s' % (label, e))
+                att(tried, model, label, mode, 'error', step_t0)
                 continue
             cost_add(c)
             if not pls:
                 warnings.append(label + ': расклады не найдены')
+                att(tried, model, label, mode, 'empty', step_t0)
                 continue
             result = [{'position': p['position'], 'top': p['lines']['top'], 'mid': p['lines']['mid'],
                        'bot': p['lines']['bot'], 'bbox': p['bbox']}
                       for p in pls if p['lines']]
             if len(result) != len(pls):
                 warnings.append(label + ': не у всех раскладов 13 карт')
+                att(tried, model, label, mode, 'cards', step_t0)
                 continue
             deck_limit = 2 if len(result) > 4 else 1
-            done, sc = clean_result(result, deck_limit, pls=pls, path='whole', stage=label, cur_im=cur_im)
+            done, sc = clean_result(result, deck_limit, pls=pls, path='whole', stage=label, cur_im=cur_im,
+                                    model=model)
             if done:
+                att(tried, model, label, mode, 'ok', step_t0)
                 done['cost'] = round(cost_box[0], 2)
-                return done
+                return _finish(done)
+            att(tried, model, label, mode, 'problems', step_t0, sc)
             note(tried, label, 'проблем: %d' % sc, model, est, step_t0)
             if best is None or sc < best[0]:
                 best = (sc, result, 'whole', pls, deck_limit)
@@ -964,10 +1069,12 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         cost_add(c2)
         warnings.extend(w2)
         deck_limit = 2 if len(result) > 4 else 1
-        done, sc = clean_result(result, deck_limit, path='crops', stage=label, cur_im=cur_im)
+        done, sc = clean_result(result, deck_limit, path='crops', stage=label, cur_im=cur_im, model=model)
         if done:
+            att(tried, model, label, mode, 'ok', step_t0)
             done['cost'] = round(cost_box[0], 2)
-            return done
+            return _finish(done)
+        att(tried, model, label, mode, 'problems', step_t0, sc)
         note(tried, label, 'проблем: %d' % sc, model, est, step_t0)
         if best is None or sc < best[0]:
             best = (sc, result, 'crops', None, deck_limit)
@@ -979,12 +1086,12 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             warnings.append('расклады не найдены даже после эскалации — переснимите стол')
         else:
             warnings.append('эскалация не дала чистого результата (проблем: %d) — проверьте расклад вручную' % sc)
-        return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': path,
-                'tries': tried, 'escalated': True,
-                'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}
-    return {'ok': True, 'players': [], 'warnings': sorted(set(warnings)), 'path': 'crops',
-            'tries': tried, 'escalated': tried > 2,
-            'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}
+        return _finish({'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': path,
+                        'tries': tried, 'escalated': True,
+                        'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)})
+    return _finish({'ok': True, 'players': [], 'warnings': sorted(set(warnings)), 'path': 'crops',
+                    'tries': tried, 'escalated': tried > 2,
+                    'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)})
 
 
 def _recognize_crops(im, taken=None, temperature=0):
@@ -1777,6 +1884,13 @@ class Handler(BaseHTTPRequestHandler):
         return body, None
 
     def do_GET(self):
+        if self.path.startswith('/api/recognize/stats'):
+            dev, rcode, rerr = auth(self)
+            if dev is None:
+                self._send(rcode, rerr)
+                return
+            self._send(200, recognize_stats())
+            return
         if self.path.startswith('/api/recognize/progress'):
             dev, rcode, rerr = auth(self, allow_guest=False)
             if dev is None:
@@ -2304,7 +2418,7 @@ class Handler(BaseHTTPRequestHandler):
                    'taken': len(taken),
                    'warnings': res.get('warnings') or [],
                    'seconds': res.get('seconds'), 'cost': res.get('cost'),
-                   'wall': round(time.time() - t0, 1)})
+                   'wall': round(time.time() - t0, 1), **_recog_trace(res)})
         if job:
             _job_set(job, done=True, seconds=res.get('seconds'), path=res.get('path'),
                      tries=res.get('tries'), stage='готово', problems=0)

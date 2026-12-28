@@ -770,7 +770,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v104';
+const APP_VERSION = 'ofc-v105';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2863,13 +2863,79 @@ function statsScope(){
   return list;
 }
 
+/* ── статистика распознавания (по журналу сервера) ─────────────── */
+function recogStatsPanelHtml(){
+  return '<div class="panel"><h2>Распознавание раскладов</h2>' +
+    '<p class="muted" style="margin-top:0">По журналу сервера: сколько фото прочитано чисто с первой ступени, ' +
+    'где включилась эскалация и какая модель читала первой.</p>' +
+    '<div id="recog-stats" class="muted">загрузка…</div></div>';
+}
+function recogAggRow(title, a){
+  if (!a) return '<tr><td>' + escapeHtml(title) + '</td><td class="num" colspan="7">—</td></tr>';
+  return '<tr><td>' + escapeHtml(title) + '</td>' +
+    '<td class="num">' + a.n + '</td>' +
+    '<td class="num">' + a.clean1 + ' · ' + a.clean1_pct + '%</td>' +
+    '<td class="num">' + a.escalated + '</td>' +
+    '<td class="num">' + a.warned + ' · ' + a.warned_pct + '%</td>' +
+    '<td class="num">' + a.avg_seconds + ' с</td>' +
+    '<td class="num">' + a.avg_cost + ' ₽</td>' +
+    '<td class="num">' + a.cost + ' ₽</td></tr>';
+}
+function recogStatsHtml(j){
+  let h = '<div class="tbl-wrap"><table class="stbl"><thead><tr>' +
+    '<th><span class="thl">Период</span></th><th><span class="thl">Фото</span></th>' +
+    '<th><span class="thl">Чисто с 1-й</span></th><th><span class="thl">Эскалаций</span></th>' +
+    '<th><span class="thl">С замечаниями</span></th><th><span class="thl">Ср. время</span></th>' +
+    '<th><span class="thl">Ср. цена</span></th><th><span class="thl">Всего ₽</span></th></tr></thead><tbody>' +
+    recogAggRow('Сегодня', j.today) + recogAggRow('7 дней', j.week) + recogAggRow('Всё', j.all) +
+    '</tbody></table></div>';
+  const bf = j.by_first_model || {};
+  if (Object.keys(bf).length){
+    h += '<h3 style="margin:14px 0 6px">Какая модель читала первой</h3>' +
+      '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Модель</span></th>' +
+      '<th><span class="thl">Фото</span></th><th><span class="thl">Чисто с 1-й</span></th>' +
+      '<th><span class="thl">Эскалаций</span></th><th><span class="thl">С замечаниями</span></th>' +
+      '<th><span class="thl">Ср. время</span></th><th><span class="thl">Ср. цена</span></th>' +
+      '<th><span class="thl">Всего ₽</span></th></tr></thead><tbody>' +
+      Object.keys(bf).map(k => recogAggRow(k, bf[k])).join('') + '</tbody></table></div>';
+  }
+  const bw = j.by_win_model || {};
+  if (Object.keys(bw).length){
+    h += '<h3 style="margin:14px 0 6px">Какая модель дала ответ</h3>' +
+      '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">Модель</span></th>' +
+      '<th><span class="thl">Фото</span></th><th><span class="thl">С замечаниями</span></th>' +
+      '<th><span class="thl">Ср. время</span></th><th><span class="thl">Ср. цена</span></th></tr></thead><tbody>' +
+      Object.keys(bw).map(k => { const x = bw[k]; return '<tr><td>' + escapeHtml(k) + '</td>' +
+        '<td class="num">' + x.n + '</td><td class="num">' + x.warned + ' · ' + x.warned_pct + '%</td>' +
+        '<td class="num">' + x.avg_seconds + ' с</td><td class="num">' + x.avg_cost + ' ₽</td></tr>'; }).join('') +
+      '</tbody></table></div>';
+  }
+  return h + '<p class="muted" style="margin:10px 0 0">Записей в журнале: ' + (j.log_rows || 0) +
+    ' · первая модель сейчас: ' + escapeHtml(j.first_model_now || '') +
+    ' · масти сверяет: ' + escapeHtml(j.verify_now || '') + '</p>';
+}
+async function loadRecogStats(){
+  const box = $('recog-stats');
+  if (!box) return;
+  try{
+    const r = await fetch('/api/recognize/stats', {cache: 'no-store'});
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'ошибка сервера');
+    box.classList.remove('muted');
+    box.innerHTML = recogStatsHtml(j);
+  }catch(e){
+    box.textContent = 'Статистика распознавания недоступна: ' + e.message;
+  }
+}
 function renderStats(){
   const box = $('stats-body');
   if (!box) return;
   const series = statsScope();
   if (!series.length){
     box.innerHTML = '<div class="panel"><h2>Статистика</h2><p class="muted" style="margin:0">' +
-      'Серий пока нет. Сыграйте серию и нажмите «Закрыть серию» в разделе «Игроки» — она уйдёт в архив статистики.</p></div>';
+      'Серий пока нет. Сыграйте серию и нажмите «Закрыть серию» в разделе «Игроки» — она уйдёт в архив статистики.</p></div>' +
+      recogStatsPanelHtml();
+    loadRecogStats();
     return;
   }
   const names = state.names;
@@ -2967,7 +3033,9 @@ function renderStats(){
     h += '</tbody></table></div>';
   }
   h += '</div>';
+  h += recogStatsPanelHtml();
   box.innerHTML = h;
+  loadRecogStats();
 }
 
 function renderSeries(){
