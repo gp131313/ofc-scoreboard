@@ -1144,11 +1144,12 @@ def shared_state_post(body, dev):
                 new_hand = new_hands[j] if j < len(new_hands) else None
                 if _hand_sig(old_hand) != _hand_sig(new_hand):
                     return 403, {'ok': False, 'error': 'нельзя менять чужой расклад', 'rev': cur['rev'], 'state': cur_state}
-            protected = ('deals', 'closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat', 'bench')
+            protected = ('closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat', 'bench')
             if any(new_state.get(k) != cur_state.get(k) for k in protected):
                 return 403, {'ok': False, 'error': 'эти поля меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
-            # Белый список для не-ведущего: разрешены только своя рука, cur.active и cur.line.
-            # Всё остальное (cur.disputed / dealClosed / dealId / fixes и любые новые поля) — 403.
+            # Белый список для не-ведущего: своя рука, cur.active, cur.line и журнал исправлений cur.fixes.
+            # Всё остальное (cur.disputed / dealClosed / dealId / editingId и любые новые поля) — 403:
+            # открытие и закрытие правки раунда идёт через /api/deal/edit и /api/deal/close.
             # Сравниваем снимок серверного state с подставленной разрешённой дельтой.
             expected = json.loads(json.dumps(cur_state))
             exp_cur = expected.setdefault('cur', {})
@@ -1160,6 +1161,40 @@ def shared_state_post(body, dev):
                 exp_cur['active'] = new_cur['active']
             if 'line' in new_cur:
                 exp_cur['line'] = new_cur['line']
+            if 'fixes' in new_cur:
+                exp_cur['fixes'] = new_cur['fixes']
+            # Начало нового раунда любым игроком: после автозакрытия первый, кто выложил карту,
+            # снимает засчитанный раунд со стола (dealClosed=true -> false, dealId -> 0).
+            # Разрешаем только если у этого игрока в руке появились карты.
+            if ((cur_state.get('cur') or {}).get('dealClosed') is True
+                    and new_cur.get('dealClosed') is False
+                    and not (new_cur.get('dealId') or 0) and not new_cur.get('editingId')):
+                wh0 = new_hands[who] if who < len(new_hands) else None
+                if isinstance(wh0, dict) and (wh0.get('top') or wh0.get('mid') or wh0.get('bot')):
+                    exp_cur['dealClosed'] = False
+                    exp_cur['dealId'] = 0
+            # Правка засчитанного раунда: не-ведущий может обновить ТОЛЬКО запись с id=cur.editingId
+            # (руки/очки/рояльти/журнал), не добавляя и не удаляя записи серии.
+            editing = (cur_state.get('cur') or {}).get('editingId') or 0
+            if new_state.get('deals') != cur_state.get('deals'):
+                deals_ok = False
+                cd = cur_state.get('deals') or []
+                nd = new_state.get('deals') or []
+                if isinstance(editing, int) and not isinstance(editing, bool) and editing > 0 and len(cd) == len(nd):
+                    diff = [k for k in range(len(cd)) if cd[k] != nd[k]]
+                    if len(diff) == 1:
+                        a, b = cd[diff[0]], nd[diff[0]]
+                        if (isinstance(a, dict) and isinstance(b, dict)
+                                and a.get('id') == editing and b.get('id') == editing):
+                            allow = ('hands', 'scores', 'fantasy', 'fixes', 'ts', 'auto', 'manual')
+                            if all(a.get(x) == b.get(x) for x in (set(a) | set(b)) if x not in allow):
+                                # расклад в записи должен совпадать с текущими руками на столе
+                                bh = b.get('hands') or []
+                                deals_ok = (len(bh) == len(new_hands) and
+                                            all(_hand_sig(bh[k]) == _hand_sig(new_hands[k]) for k in range(len(new_hands))))
+                if not deals_ok:
+                    return 403, {'ok': False, 'error': 'записи серии меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
+                expected['deals'] = json.loads(json.dumps(nd))
             exp_cur.pop('ok', None)
             norm_new = json.loads(json.dumps(new_state))
             (norm_new.get('cur') or {}).pop('ok', None)
@@ -1189,6 +1224,96 @@ def shared_state_post(body, dev):
         save_shared_state(cur)
         return 200, {'ok': True, 'rev': cur['rev']}
 
+
+
+def _cur_hands_norm(c):
+    hands = c.get('hands') or []
+    return hands if isinstance(hands, list) else []
+
+
+def deal_edit_post(body, dev):
+    """Открыть последний засчитанный раунд для правки — доступно любому игроку 0..7.
+    Раунд считается закрытым, если начат новый раунд или серия закрыта: тогда 409."""
+    who = dev.get('player')
+    if not isinstance(who, int) or isinstance(who, bool) or not (0 <= who < MAX_SEATS):
+        return 403, {'ok': False, 'error': 'гость — только просмотр'}
+    want = body.get('deal_id') if isinstance(body, dict) else None
+    with STATE_LOCK:
+        cur = load_shared_state()
+        state = cur.get('state') or {}
+        deals = state.get('deals') or []
+        if not isinstance(deals, list) or not deals:
+            return 409, {'ok': False, 'error': 'серия закрыта — править нечего'}
+        d = None
+        if isinstance(want, int) and not isinstance(want, bool):
+            for x in deals:
+                if isinstance(x, dict) and x.get('id') == want:
+                    d = x
+        else:
+            d = deals[-1] if isinstance(deals[-1], dict) else None
+        if not isinstance(d, dict) or not isinstance(d.get('hands'), list):
+            return 404, {'ok': False, 'error': 'раунд не найден'}
+        if d is not deals[-1]:
+            return 409, {'ok': False, 'error': 'раунд закрыт — уже начат следующий'}
+        c = state.get('cur') or {}
+        hands = _cur_hands_norm(c)
+        if not c.get('dealClosed') and c.get('editingId') != d.get('id'):
+            has_cards = any(isinstance(h, dict) and (h.get('top') or h.get('mid') or h.get('bot')) for h in hands)
+            if has_cards:
+                return 409, {'ok': False, 'error': 'раунд закрыт — начат новый'}
+        src = d.get('hands') or []
+        n = len(hands) if MIN_SEATS <= len(hands) <= MAX_SEATS else max(MIN_SEATS, len(src))
+        new_hands = []
+        for i in range(n):
+            h = src[i] if i < len(src) and isinstance(src[i], dict) else {}
+            new_hands.append({'top': list(h.get('top') or []),
+                              'mid': list(h.get('mid') or []),
+                              'bot': list(h.get('bot') or [])})
+        c['hands'] = new_hands
+        c['dealId'] = d.get('id')
+        c['editingId'] = d.get('id')
+        c['dealClosed'] = False
+        c['fixes'] = list(d.get('fixes') or [])
+        c['active'] = who
+        c['line'] = 'top'
+        state['cur'] = c
+        cur['state'] = state
+        cur['rev'] = int(cur.get('rev') or 0) + 1
+        save_shared_state(cur)
+        return 200, {'ok': True, 'rev': cur['rev'], 'state': state}
+
+
+def deal_close_post(dev):
+    """Закончить правку раунда и освободить стол под новый раунд — доступно любому игроку 0..7.
+    Раунд при этом считается закрытым."""
+    who = dev.get('player')
+    if not isinstance(who, int) or isinstance(who, bool) or not (0 <= who < MAX_SEATS):
+        return 403, {'ok': False, 'error': 'гость — только просмотр'}
+    with STATE_LOCK:
+        cur = load_shared_state()
+        state = cur.get('state') or {}
+        c = state.get('cur') or {}
+        hands = _cur_hands_norm(c)
+        did = c.get('dealId') or 0
+        deals = state.get('deals') or []
+        closed_now = any(isinstance(x, dict) and x.get('id') == did for x in deals) if did else False
+        busy_new = (not c.get('editingId')) and (not c.get('dealClosed')) and not closed_now
+        if busy_new:
+            return 409, {'ok': False, 'error': 'правка не идёт', 'rev': cur['rev'], 'state': state}
+        n = len(hands) if MIN_SEATS <= len(hands) <= MAX_SEATS else MIN_SEATS
+        c['hands'] = [{'top': [], 'mid': [], 'bot': []} for _ in range(n)]
+        c['active'] = 0
+        c['line'] = 'top'
+        c['fixes'] = []
+        c['editingId'] = 0
+        c['dealClosed'] = bool(closed_now)
+        if not closed_now:
+            c['dealId'] = 0
+        state['cur'] = c
+        cur['state'] = state
+        cur['rev'] = int(cur.get('rev') or 0) + 1
+        save_shared_state(cur)
+        return 200, {'ok': True, 'rev': cur['rev'], 'state': state}
 
 
 def _lan_ip():
@@ -1548,6 +1673,27 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {'ok': False, 'error': 'нужен id устройства или player'})
                 return
             self._send(200, {'ok': True, 'devices': public_devices()})
+            return
+        if self.path.startswith('/api/deal/edit'):
+            dev, code, err = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            code, resp = deal_edit_post(body, dev)
+            self._send(code, resp)
+            return
+        if self.path.startswith('/api/deal/close'):
+            dev, code, err = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(code, err)
+                return
+            self._json_body(16 * 1024)
+            code, resp = deal_close_post(dev)
+            self._send(code, resp)
             return
         if self.path.startswith('/api/state'):
             dev, code, err = auth(self, allow_guest=False)
