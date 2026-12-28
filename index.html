@@ -726,9 +726,9 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
-        <li><b>Gemini Flash latest</b> — всё фото целиком, ~4–8 с, ~0.2 ₽.</li>
+        <li><b>Gemini Flash latest</b> — всё фото целиком, ~8–12 с, ~0.2–0.5 ₽.</li>
         <li><b>Gemini Flash latest</b> — второй кадр серии (если он есть), иначе повтор по тому же фото.</li>
-        <li><b>Claude Haiku 5.5</b> — другая модель, другое семейство: ошибается иначе, дешёвая (~0.04 ₽).</li>
+        <li><b>Claude Haiku 5.5</b> — другая модель, другое семейство: ошибается иначе, дешёвая (~2–8 с, ~0.04–0.15 ₽).</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — то же по второму кадру серии.</li>
       </ol>
@@ -770,7 +770,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v105';
+const APP_VERSION = 'ofc-v104';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
