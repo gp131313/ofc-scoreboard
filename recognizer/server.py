@@ -40,6 +40,13 @@ MODEL_ALT = 'google/gemini-3.6-flash'             # вторая: другое �
 MODEL_VERIFY = MODEL_ALT                           # проверка мастей (сетка кропов) — другая модель, чем первое чтение
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
 MODEL_TITLES = {MODEL: 'Claude Haiku 5.5', MODEL_ALT: 'Gemini 3.6 Flash', MODEL_PRO: 'Gemini 3.1 Pro (кропы)'}
+# У haiku-5.5 «мышление» включено по умолчанию (adaptive thinking) и при max_tokens съедает
+# весь ответ: completion 3000-8000 токенов рассуждений, content пустой -> «в ответе модели
+# нет JSON», 20-180 с и до 1 ₽ за фото. Чтению карт рассуждения не нужны: с
+# reasoning.enabled=false обкатка 28.12 дала 13/13 на 6 вариантах фото (размытие, темно,
+# jpeg q40, уменьшение), 2.4 с и 0.033 ₽ против 8-42 с и 0.08-0.20 ₽. У gemini мышления нет —
+# параметр туда не шлём (проверено: reasoning_tokens=None и без него).
+REASONING_OFF = {MODEL: {'enabled': False}}
 # Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
 # пробуем следующую ступень — до положительного результата или конца лестницы.
 # Ступени: (режим, модель, temperature, подпись, второй_кадр).
@@ -70,6 +77,9 @@ LAST_ALT_TTL = 90
 # Сколько секунд максимум длится эскалация: дольше пользователь ждать не будет
 # (окно распознавания показывает ход и время). Первая ступень всегда запускается.
 ESC_DEADLINE = 120
+# Жёсткий предел, когда ни одна ступень ещё не дала даже «грязного» результата
+# (ошибки модели / пустые ответы): лучше подождать дольше, чем вернуть «ничего не найдено».
+ESC_DEADLINE_HARD = 300
 # Последние фото раскладов по месту (кто снимал): нужны, чтобы при дублях
 # перечитать проблемное фото без повторной съёмки.
 LAST_PHOTOS = {}
@@ -278,8 +288,11 @@ def cards_to_lines(cards):
 
 
 def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None):
-    body = {'model': model or MODEL, 'max_tokens': max_tokens, 'temperature': temperature,
+    mname = model or MODEL
+    body = {'model': mname, 'max_tokens': max_tokens, 'temperature': temperature,
             'messages': [{'role': 'user', 'content': content_blocks}]}
+    if mname in REASONING_OFF:            # мышление модели выключено (см. REASONING_OFF)
+        body['reasoning'] = REASONING_OFF[mname]
     payload = json.dumps(body).encode()
     d = None
     last = None
@@ -300,9 +313,17 @@ def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None)
                 time.sleep(2.0 * attempt)
     if d is None:
         raise last
-    msg = d['choices'][0]['message']
+    ch = d['choices'][0]
+    msg = ch['message']
     txt = msg.get('content') or msg.get('reasoning_content') or ''
     cost = (d.get('usage') or {}).get('cost') or 0
+    if not txt.strip():
+        # Пустой content: обычно max_tokens съели рассуждения модели (finish_reason=length)
+        # или сработал отказ. Пишем суть в текст ошибки, чтобы это было видно в логе.
+        u = d.get('usage') or {}
+        raise ValueError('пустой ответ модели (finish_reason=%s, completion=%s%s)' % (
+            ch.get('finish_reason'), u.get('completion_tokens'),
+            ', отказ' if msg.get('refusal') else ''))
     return txt, cost
 
 
@@ -719,8 +740,9 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
     # -> кропы -> кропы со второго кадра. Останавливаемся на первом положительном результате.
     for step, (mode, model, temp, label, use_alt, est) in enumerate(ladder):
         if step and time.time() - t0 > ESC_DEADLINE:
-            warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
-            break
+            if best is not None or time.time() - t0 > ESC_DEADLINE_HARD:
+                warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
+                break
         tried = step + 1
         step_t0 = time.time()
         cur_im = im_alt if (use_alt and im_alt is not None) else im
