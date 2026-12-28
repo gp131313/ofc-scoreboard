@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """OFC Scoreboard recognizer: фото стола -> JSON с раскладами игроков.
 
-HTTP-сервис (127.0.0.1:8101), вызывается из приложения через nginx /api/recognize.
-Пайплайн: gemini-3.6-flash читает всё фото одним запросом (все расклады и все карты
-с координатами, P_WHOLE), линии 3/5/5 восстанавливает cards_to_lines. ~5 с, ~0.2 ₽.
-Фолбэк (если быстрый путь не дал 13 карт): gemini-3.1-pro-preview — bbox раскладов
-+ кроп на каждого (P_BBOX/P_CARDS).
+HTTP-сервис (по умолчанию 127.0.0.1:8101), вызывается из приложения через nginx /api/recognize.
+Пайплайн: первая модель (claude-haiku-5.5) читает всё фото одним запросом (все расклады и все
+карты с координатами, P_WHOLE), линии 3/5/5 восстанавливает cards_to_lines. ~8 с, ~0.04 ₽.
+Если в раскладе дубль карты (одна колода) или не все 13 карт — лестница эскалации:
+второй кадр серии -> другая модель (gemini-3.6-flash) -> кропы по bbox на gemini-3.1-pro-preview.
+Масти после успеха перепроверяются сеткой кропов (gemini-3.6-flash) и цветом пикселей.
 Картинки режутся PIL'ом; внешний запрос — только к RouterAI (OpenAI-совместимый chat/completions).
+
+Ключ: переменная окружения ROUTERAI_API_KEY или строка HERMES_CUSTOM_ROUTERAI_API_KEY
+в файле OFC_ENV_FILE (по умолчанию ~/.hermes/.env). Состояние — OFC_STATE_DIR.
 """
 import base64
 import hashlib
@@ -28,8 +32,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image
 
-ENV_PATH = os.path.expanduser('~/.hermes/.env')
-KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
+ENV_PATH = os.environ.get('OFC_ENV_FILE') or os.path.expanduser('~/.hermes/.env')
+KEY_NAME = os.environ.get('OFC_KEY_NAME') or 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'anthropic/claude-haiku-5.5'              # первая: дешёвая (~0.04 ₽/фото), ~8 с; точность как у flash (обкатка 28.12)
 MODEL_ALT = 'google/gemini-3.6-flash'             # вторая: другое семейство (иные ошибки), ~4 с, ~0.2 ₽/фото
@@ -178,11 +182,19 @@ P_ONE = """На фрагменте фото — одна игральная ка
 
 
 def api_key():
-    with open(ENV_PATH, encoding='utf-8') as f:
-        for line in f:
-            if line.startswith(KEY_NAME + '='):
-                return line.split('=', 1)[1].strip().strip('"').strip("'")
-    raise RuntimeError('нет ключа ' + KEY_NAME + ' в ' + ENV_PATH)
+    """Ключ RouterAI: сначала ROUTERAI_API_KEY в окружении, потом файл ENV_PATH."""
+    v = (os.environ.get('ROUTERAI_API_KEY') or '').strip()
+    if v:
+        return v
+    if os.path.exists(ENV_PATH):
+        with open(ENV_PATH, encoding='utf-8') as f:
+            for line in f:
+                if line.startswith(KEY_NAME + '='):
+                    v = line.split('=', 1)[1].strip().strip('"').strip("'")
+                    if v:
+                        return v
+    raise RuntimeError('нет ключа RouterAI: задайте ROUTERAI_API_KEY в окружении или '
+                       + KEY_NAME + ' в ' + ENV_PATH)
 
 
 def norm_card(c):
@@ -1501,7 +1513,8 @@ def _lan_ip():
     try:
         sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sk.settimeout(0.5)
-        sk.connect(('192.168.1.1', 80))
+        # трюк для определения своего IP в LAN: UDP-соединение без пакетов
+        sk.connect((os.environ.get('OFC_LAN_PROBE') or '192.168.1.1', 80))
         ip = sk.getsockname()[0]
         sk.close()
         if ip and not ip.startswith('127.'):
@@ -1914,7 +1927,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not chat_id.lstrip('-').isdigit() or not text:
                     raise ValueError('нужен chat_id (число) и текст')
                 tok = ''
-                for p in ('/home/hermes/.hermes/secrets/tg_bot_token', os.environ.get('TG_BOT_TOKEN_FILE') or ''):
+                for p in (os.environ.get('TG_BOT_TOKEN_FILE') or '',):
                     if p and os.path.exists(p):
                         tok = open(p, encoding='utf-8').read().strip()
                         break
