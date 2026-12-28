@@ -31,9 +31,11 @@ from PIL import Image
 ENV_PATH = os.path.expanduser('~/.hermes/.env')
 KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
-MODEL = 'google/gemini-3.6-flash'                 # быстрая: всё фото одним запросом (~5 с)
-MODEL_ALT = 'anthropic/claude-haiku-5.5'          # вторая модель для эскалации: другое семейство (иные ошибки), ~0.04 ₽/фото
+MODEL = 'anthropic/claude-haiku-5.5'              # первая: дешёвая (~0.04 ₽/фото), ~8 с; точность как у flash (обкатка 28.12)
+MODEL_ALT = 'google/gemini-3.6-flash'             # вторая: другое семейство (иные ошибки), ~4 с, ~0.2 ₽/фото
+MODEL_VERIFY = MODEL_ALT                           # проверка мастей (сетка кропов) — другая модель, чем первое чтение
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
+MODEL_TITLES = {MODEL: 'Claude Haiku 5.5', MODEL_ALT: 'Gemini 3.6 Flash', MODEL_PRO: 'Gemini 3.1 Pro (кропы)'}
 # Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
 # пробуем следующую ступень — до положительного результата или конца лестницы.
 # Ступени: (режим, модель, temperature, подпись, второй_кадр).
@@ -42,18 +44,18 @@ MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кро
 def _escalation_ladder(has_alt):
     if has_alt:
         return [
-            ('whole', MODEL, 0.0, 'быстрый путь', False),
-            ('whole', MODEL, 0.0, 'второй кадр серии', True),
-            ('whole', MODEL_ALT, 0.0, 'другая модель', False),
-            ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False),
-            ('crops', MODEL_PRO, 0.0, 'кропы на каждого, второй кадр', True),
+            ('whole', MODEL, 0.0, 'быстрый путь', False, 9),
+            ('whole', MODEL, 0.0, 'второй кадр серии', True, 9),
+            ('whole', MODEL_ALT, 0.0, 'другая модель', False, 5),
+            ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
+            ('crops', MODEL_PRO, 0.0, 'кропы на каждого, второй кадр', True, 25),
         ]
     return [
-        ('whole', MODEL, 0.0, 'быстрый путь', False),
-        ('whole', MODEL, 0.35, 'быстрый путь, повтор', False),
-        ('whole', MODEL_ALT, 0.0, 'другая модель', False),
-        ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False),
-        ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False),
+        ('whole', MODEL, 0.0, 'быстрый путь', False, 9),
+        ('whole', MODEL, 0.35, 'быстрый путь, повтор', False, 9),
+        ('whole', MODEL_ALT, 0.0, 'другая модель', False, 5),
+        ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
+        ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False, 25),
     ]
 
 
@@ -519,7 +521,8 @@ def _grid_verify(im, cards):
         return None, 0.0
     try:
         grid = _grid_image(im, cards, step)
-        txt, c = ask([{'type': 'text', 'text': P_GRID}, img_block(grid, 1600)], max_tokens=2000)
+        txt, c = ask([{'type': 'text', 'text': P_GRID}, img_block(grid, 1600)], max_tokens=2000,
+                     model=MODEL_VERIFY)
     except Exception as e:
         log_event({'event': 'grid_error', 'error': '%s: %s' % (type(e).__name__, e)})
         return None, 0.0
@@ -546,7 +549,8 @@ def _ask_one_card(im, card_xy, step):
         return None
     try:
         tile = im.crop(box).resize((360, 360))
-        txt, _c = ask([{'type': 'text', 'text': P_ONE}, img_block(tile, 600)], max_tokens=300)
+        txt, _c = ask([{'type': 'text', 'text': P_ONE}, img_block(tile, 600)], max_tokens=300,
+                      model=MODEL_VERIFY)
         obj = parse_json(txt)
         one = norm_card(obj.get('c')) if isinstance(obj, dict) else '??'
     except Exception:
@@ -670,13 +674,17 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
     def cost_add(c):
         cost_box[0] += c
 
-    def note(no, stage, problems=None):
-        """Оповестить клиента о ходе эскалации (если задан job)."""
+    def note(no, stage, problems=None, model=None, est=None, step_t0=None):
+        """Оповестить клиента о ходе эскалации (если задан job): ступень, модель,
+        время с начала и в текущей ступени, оценка ступени (для прогресс-бара)."""
         if not progress:
             return
         try:
             progress({'try': no, 'max': len(ladder), 'stage': stage,
-                      'problems': problems, 'seconds': round(time.time() - t0, 1)})
+                      'problems': problems, 'seconds': round(time.time() - t0, 1),
+                      'model': MODEL_TITLES.get(model, model or ''),
+                      'step_seconds': round(time.time() - (step_t0 or t0), 1),
+                      'step_est': est or 9})
         except Exception:
             pass
 
@@ -697,13 +705,14 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
 
     # Лестница эскалации: быстрый путь (whole) -> второй кадр серии (или повтор) -> другая модель
     # -> кропы -> кропы со второго кадра. Останавливаемся на первом положительном результате.
-    for step, (mode, model, temp, label, use_alt) in enumerate(ladder):
+    for step, (mode, model, temp, label, use_alt, est) in enumerate(ladder):
         if step and time.time() - t0 > ESC_DEADLINE:
             warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
             break
         tried = step + 1
+        step_t0 = time.time()
         cur_im = im_alt if (use_alt and im_alt is not None) else im
-        note(tried, label)
+        note(tried, label, None, model, est, step_t0)
         if mode == 'whole':
             try:
                 pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model)
@@ -727,7 +736,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             if done:
                 done['cost'] = round(cost_box[0], 2)
                 return done
-            note(tried, label, 'проблем: %d' % sc)
+            note(tried, label, 'проблем: %d' % sc, model, est, step_t0)
             if best is None or sc < best[0]:
                 best = (sc, result, 'whole', pls, deck_limit)
             continue
@@ -740,7 +749,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         if done:
             done['cost'] = round(cost_box[0], 2)
             return done
-        note(tried, label, 'проблем: %d' % sc)
+        note(tried, label, 'проблем: %d' % sc, model, est, step_t0)
         if best is None or sc < best[0]:
             best = (sc, result, 'crops', None, deck_limit)
 
@@ -1971,7 +1980,9 @@ class Handler(BaseHTTPRequestHandler):
             job2 = str(body.get('job') or '')[:64]
             def prog2(d):
                 _job_set(job2, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
-                         problems=d.get('problems'), seconds=d.get('seconds'), done=False)
+                         problems=d.get('problems'), seconds=d.get('seconds'), done=False,
+                         model=d.get('model'), step_seconds=d.get('step_seconds'),
+                         step_est=d.get('step_est'))
             try:
                 code, res = recognize_again_post(slot, taken2, progress=prog2 if job2 else None,
                                                  dev_id=dev.get('id'))
@@ -2024,7 +2035,9 @@ class Handler(BaseHTTPRequestHandler):
 
             def prog(d):
                 _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
-                         problems=d.get('problems'), seconds=d.get('seconds'), done=False)
+                         problems=d.get('problems'), seconds=d.get('seconds'), done=False,
+                         model=d.get('model'), step_seconds=d.get('step_seconds'),
+                         step_est=d.get('step_est'))
 
             alt = None
             ka = 'd:%s' % dev.get('id') if dev.get('id') else None

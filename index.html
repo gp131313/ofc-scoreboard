@@ -285,6 +285,9 @@ h2{font-size:15px; margin:0 0 8px;}
 svg.chart{width:100%; height:auto; display:block;}
 .footer-bar{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
 .footer-bar .btn{flex:1 1 auto;}
+.recog-bar{height:10px; border-radius:6px; background:#1f2836; overflow:hidden; margin:10px 0 6px}
+.recog-bar i{display:block; height:100%; width:0%; background:var(--accent); border-radius:6px; transition:width .6s linear}
+.recog-bar.warn i{background:#ffa94d}
 .spinner{width:34px; height:34px; border-radius:50%; border:4px solid #2c3748; border-top-color:var(--accent);
   animation:spin 1s linear infinite; margin:14px auto;}
 @keyframes spin{to{transform:rotate(360deg);}}
@@ -419,6 +422,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
     <button class="tab" data-view="players" style="--i:3"><i class="dot" style="background:#69db7c"></i>Игроки</button>
     <button class="tab" data-view="rules" style="--i:4"><i class="dot" style="background:#ff8787"></i>Правила</button>
     <button class="tab" data-view="connect" style="--i:5"><i class="dot" style="background:#63e6be"></i>Подключить</button>
+    <button class="tab" data-view="about" style="--i:6"><i class="dot" style="background:#b197fc"></i>Программа</button>
     <i class="menu-ver" id="menu-ver"></i>
   </div>
 </div>
@@ -691,6 +695,36 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <p class="muted" id="dev-note" style="margin-bottom:0"></p>
     </div>
   </section>
+
+  <!-- ПРОГРАММА: как это работает -->
+  <section id="view-about" class="hidden">
+    <div class="panel rl">
+      <h2>Как приложение читает стол</h2>
+      <p>Фото делает телефон или планшет. Снимок уходит на домашний сервер распознавания (свой, Raspberry-класса не нужен — обычный мини-ПК), оттуда — в облачные модели RouterAI: это платно, но копейки за фото. Сами фото сервер держит в памяти недолго (около 30 минут) и только для перечитывания при дублях.</p>
+
+      <h3>Серия из трёх кадров</h3>
+      <p>При съёмке телефон делает 3 кадра с паузой 200 мс и выбирает лучший по резкости и пересвету. Второй по качеству кадр тоже отправляется на сервер заранее, параллельно — он читается, только если первый проход не дал чистого расклада: другой момент съёмки, другой смаз.</p>
+
+      <h3>Цепочка моделей (лестница)</h3>
+      <ol>
+        <li><b>Claude Haiku 5.5</b> — всё фото целиком, ~8 с, ~0.04 ₽.</li>
+        <li><b>Claude Haiku 5.5</b> — второй кадр серии (если он есть), иначе повтор по тому же фото.</li>
+        <li><b>Gemini 3.6 Flash</b> — другая модель, другое семейство: ошибается иначе, ~4 с.</li>
+        <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
+        <li><b>Gemini 3.1 Pro (кропы)</b> — то же по второму кадру серии.</li>
+      </ol>
+      <p>Лестница останавливается на первой чистой попытке. Следующая ступень включается, только если нашлось: дубль карты (одна колода — 52 карты), не все 13 карт или нераспознанная карта «??». Поэтому обычное чтение не платит за надёжность — она оплачивается только по факту проблемы.</p>
+
+      <h3>Проверка мастей</h3>
+      <p>После успешного чтения масти перепроверяются вторым проходом: сетка увеличенных кропов карт, модель Gemini 3.6 Flash, сверка с первым чтением. Если два чтения расходятся — решает цвет пикселей карты, а при неоднозначности — точечный переспрос по одной карте.</p>
+
+      <h3>Время и деньги</h3>
+      <p>Обычное чтение — 8–10 секунд. Эскалация дольше (до минуты-полутора, пока идёт — в окне видно ступень, модель и прогресс). Первый проход ~0.04 ₽; полная эскалация до pro — порядка рубля-двух.</p>
+
+      <h3>Версия</h3>
+      <p id="about-ver" class="muted" style="margin-bottom:0"></p>
+    </div>
+  </section>
 </main>
 
 <div id="modal" class="modal hidden"><div class="modal-box" id="modal-box"></div></div>
@@ -717,7 +751,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v99';
+const APP_VERSION = 'ofc-v100';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3720,25 +3754,37 @@ let lastRecognitionAlt = null;   // второй кадр серии: уйдёт
 /* Ход распознавания: пока идёт эскалация, показываем пользователю, какая попытка,
    что она читает и сколько уже секунд — распознавание становится дольше обычного. */
 function renderRecogProgress(p, t0){
-  const esc = $('recog-esc');
+  const esc = $('recog-esc'), bar = $('recog-bar'), fill = $('recog-fill'), msg = $('recog-msg');
   if (!esc) return;
+  const tr = (p && p.try) || 1, mx = (p && p.max) || 5;
+  const est = Number(p && p.step_est) || 9;
+  const stepSec = Number(p && p.step_seconds) || (tr <= 1 ? Math.round((Date.now() - t0) / 1000) : 0);
   const sec = Math.max(Number(p && p.seconds) || 0, Math.round((Date.now() - t0) / 1000));
-  const tr = (p && p.try) || 0, mx = (p && p.max) || 5;
+  const model = (p && p.model) || 'Claude Haiku 5.5';
+  // полоса — ожидание текущей ступени: доходит до 100% за оценку ступени
+  if (fill) fill.style.width = Math.round(Math.min(1, stepSec / est) * 100) + '%';
+  if (bar) bar.classList.toggle('warn', tr > 1);
+  if (msg){
+    msg.innerHTML = tr > 1
+      ? 'Первый проход не дал чистого расклада — <b>эскалация</b>: ступень ' + tr + ' из ' + mx + ', модель <b>' + escapeHtml(model) + '</b>. Это дольше обычного.'
+      : 'Читает <b>' + escapeHtml(model) + '</b> (~' + est + ' с). Если найдём дубль или не все 13 карт — перечитаем вторым кадром и другой моделью.';
+  }
   if (tr > 1){
-    esc.innerHTML = '<span class="badge warn">эскалация</span> попытка ' + tr + ' из ' + mx +
-      (p.stage ? ' — ' + escapeHtml(p.stage) : '') +
+    esc.innerHTML = '<span class="badge warn">попытка ' + tr + ' из ' + mx + '</span> ' +
+      (p.stage ? escapeHtml(p.stage) : '') +
       (p.problems ? ' (' + escapeHtml(p.problems) + ')' : '') +
-      ' · уже ' + sec + ' с, идёт дольше обычного';
-  } else if (tr === 1){
-    esc.textContent = 'попытка 1 из ' + mx + (p.stage ? ' — ' + p.stage : '') + ' · уже ' + sec + ' с';
+      ' · всего ' + sec + ' с';
   } else {
-    esc.textContent = 'уже ' + sec + ' с';
+    esc.textContent = 'ступень ' + tr + ' из ' + mx + (p.stage ? ' — ' + p.stage : '') + ' · ' + sec + ' с';
   }
 }
 
 async function runRecognition(photo, altPhoto){
   const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  openModal('<h2>Распознаю расклады…</h2><p class="muted" id="recog-msg">Фото отправлено, модель читает карты. Обычно 5–10 секунд — не закрывайте окно.</p><div id="recog-esc" class="muted" style="margin:8px 0"></div><div class="spinner"></div>');
+  openModal('<h2>Распознаю расклады…</h2>' +
+    '<p class="muted" id="recog-msg" style="margin-top:0">Читает <b>Claude Haiku 5.5</b> (~8 секунд). Если найдём дубль или не все 13 карт — перечитаем вторым кадром и другой моделью.</p>' +
+    '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i></div>' +
+    '<div id="recog-esc" class="muted" style="margin:6px 0"></div>');
   const t0 = Date.now();
   const timer = setInterval(async () => {
     try {
@@ -4334,6 +4380,8 @@ function switchView(v){
   $('view-connect').classList.toggle('hidden', v !== 'connect');
   $('view-stats').classList.toggle('hidden', v !== 'stats');
   $('view-rules').classList.toggle('hidden', v !== 'rules');
+  $('view-about').classList.toggle('hidden', v !== 'about');
+  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Claude Haiku 5.5 → Gemini 3.6 Flash → Gemini 3.1 Pro';
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();
