@@ -409,12 +409,19 @@ def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None)
     return txt, cost
 
 
+class JSONError(ValueError):
+    """Ошибка разбора ответа модели; raw — начало ответа (для лога, не для UI)."""
+    def __init__(self, msg, raw=''):
+        super().__init__(msg)
+        self.raw = raw or ''
+
+
 def parse_json(txt):
     """Разбор JSON из ответа модели. Терпимый: flash-lite/3.6 иногда роняют кавычку
     в ключе ("x":314,y":236) или оборачивают в ```json — тогда достаём карты регуляркой."""
     m = re.search(r'\{.*\}', txt, re.S)
     if not m:
-        raise ValueError('в ответе модели нет JSON')
+        raise JSONError('в ответе модели нет JSON', txt)
     s = re.sub(r'```(?:json)?', '', m.group(0)).strip()
     try:
         return json.loads(s)
@@ -422,7 +429,7 @@ def parse_json(txt):
         pass
     cards = re.findall(r'"c"\s*:\s*"([^"]{2,3})"\s*,\s*"?x"?\s*:\s*(\d+(?:\.\d+)?)\s*,\s*"?y"?\s*:\s*(\d+(?:\.\d+)?)', txt)
     if not cards:
-        raise ValueError('в ответе модели битый JSON')
+        raise JSONError('в ответе модели битый JSON', txt)
     pos = re.search(r'"position"\s*:\s*"(\w+)"', txt)
     bb = re.search(r'"bbox"\s*:\s*\[([^\]]+)\]', txt)
     bbox = None
@@ -732,26 +739,29 @@ def _reconcile_cards(im, cards, grid_cards):
 def _verify_suits(im, pls, result, deck_limit, taken):
     """Второе чтение мастей (всё фото, другая модель) + сверка с первым чтением.
     Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
-    Запросы по разным раскладам идут параллельно. Возвращает (result, cost, warnings, fixes)."""
+    Правки применяются по одной карте; если правка создаёт дубль (карта уже есть в руке
+    или выложена другим игроком), спорную карту переспрашивают крупным кропом, а если
+    переспрос подтверждает дубль — переспрашивают вторую карту из пары. Запросы по разным
+    раскладам идут параллельно. Возвращает (result, cost, warnings, fixes)."""
     def one(job):
         i, p = job
         cards = p.get('cards') or []
         cost, warns, fixes, unsure, new_cards = 0.0, [], [], [], None
         if len(cards) != 13:
-            return i, None, cost, warns, fixes, unsure
+            return i, None, None, cost, warns, fixes, unsure
         try:
             # Оба чтения — в каноническом порядке (верх/середина/низ, слева направо),
             # чтобы сравнивать позиционно.
             canon = _cards_canon(cards)
         except Exception:
-            return i, None, cost, warns, fixes, unsure
+            return i, None, None, cost, warns, fixes, unsure
         second, c = _verify_read(im, p)
         cost += c
         if not second:
             warns.append('%s: второе чтение мастей не удалось' % p['position'])
-            return i, None, cost, warns, fixes, unsure
+            return i, canon, None, cost, warns, fixes, unsure
         new_cards, fixes, unsure = _reconcile_cards(im, canon, second)
-        return i, new_cards, cost, warns, fixes, unsure
+        return i, canon, new_cards, cost, warns, fixes, unsure
 
     jobs = list(enumerate(pls))
     outs = []
@@ -764,24 +774,75 @@ def _verify_suits(im, pls, result, deck_limit, taken):
     cost = 0.0
     warnings = []
     fixes_all = []
-    for i, new_cards, c, warns, fixes, unsure in outs:
+    for i, canon, new_cards, c, warns, fixes, unsure in outs:
         cost += c
         warnings += warns
-        if not new_cards or (not fixes and not unsure):
+        if new_cards is None:
             continue
         p = pls[i]
-        try:
-            lines = cards_to_lines(new_cards)
-        except Exception:
-            continue
-        cand = [dict(r) for r in result]
-        cand[i].update({'top': lines['top'], 'mid': lines['mid'], 'bot': lines['bot']})
-        if _issues(cand, deck_limit, taken):
-            warnings.append('%s: правка мастей отвергнута (дубль карты)' % p['position'])
-            continue
-        result = cand
-        p['cards'] = new_cards
-        fixes_all += [dict(f, position=p['position']) for f in fixes]
+        cur = list(canon)
+        step = _step_px(cur, im.size[0]) or 40.0
+        done = set()                      # индексы карт, вопрос по которым уже решён
+
+        def apply(idx, card):
+            """Правка одной карты, если расклад остаётся без дублей и '??'."""
+            nonlocal result
+            trial = list(cur)
+            trial[idx] = (card, cur[idx][1], cur[idx][2])
+            try:
+                lines = cards_to_lines(trial)
+            except Exception:
+                return False
+            cand = [dict(r) for r in result]
+            cand[i].update({'top': lines['top'], 'mid': lines['mid'], 'bot': lines['bot']})
+            if _issues(cand, deck_limit, taken):
+                return False
+            fixes_all.append({'from': cur[idx][0], 'to': card, 'position': p['position']})
+            cur[:] = trial
+            result = cand
+            done.add(idx)
+            return True
+
+        for j in range(len(cur)):
+            if j in done or new_cards[j][0] == cur[j][0]:
+                continue
+            # 1. правка из второго чтения — если дубля нет, применяем сразу
+            if apply(j, new_cards[j][0]):
+                continue
+            # 2. дубль: переспрос спорной карты крупным кропом
+            third = _ask_one_card(im, cur[j], step)
+            if third and third != cur[j][0] and apply(j, third):
+                continue
+            # 3. переспрос подтвердил нужную карту (дубль настоящий) → переспрос пары
+            partner = None
+            if third == new_cards[j][0]:
+                partner = next((k for k in range(len(cur))
+                                if k != j and cur[k][0] == new_cards[j][0]), None)
+            if partner is not None:
+                third2 = _ask_one_card(im, cur[partner], step)
+                if third2 and third2 != cur[partner][0]:
+                    trial = list(cur)
+                    trial[j] = (new_cards[j][0], cur[j][1], cur[j][2])
+                    trial[partner] = (third2, cur[partner][1], cur[partner][2])
+                    try:
+                        lines = cards_to_lines(trial)
+                    except Exception:
+                        lines = None
+                    if lines:
+                        cand = [dict(r) for r in result]
+                        cand[i].update({'top': lines['top'], 'mid': lines['mid'], 'bot': lines['bot']})
+                        if not _issues(cand, deck_limit, taken):
+                            fixes_all.append({'from': cur[j][0], 'to': new_cards[j][0],
+                                              'position': p['position']})
+                            fixes_all.append({'from': cur[partner][0], 'to': third2,
+                                              'position': p['position']})
+                            cur[:] = trial
+                            result = cand
+                            done.update((j, partner))
+                            continue
+            unsure.append(cur[j][0] + '/' + new_cards[j][0])
+
+        p['cards'] = cur
         if unsure:
             warnings.append('%s: масть не подтверждена: %s' % (p['position'], ', '.join(unsure)))
     return result, cost, warnings, fixes_all
@@ -866,7 +927,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model)
             except Exception as e:
                 log_event({'event': 'whole_error', 'attempt': tried, 'model': model,
-                           'error': '%s: %s' % (type(e).__name__, e)})
+                           'error': '%s: %s' % (type(e).__name__, e),
+                           'raw': ' '.join((getattr(e, 'raw', '') or '').split())[:400]})
                 warnings.append('%s: %s' % (label, e))
                 continue
             cost_add(c)

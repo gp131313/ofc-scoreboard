@@ -4,7 +4,9 @@
 - порядок карт: линии 3/5/5 и слева направо внутри линии, в том числе при наклоне;
 - _cards_canon: канонический порядок совпадает с cards_to_lines (позиционная сверка чтений);
 - _reconcile_cards: цвет пикселей решает, переспрос решает, «не смогли» — оставляем первое чтение;
-- _verify_suits: правка применяется; правка, создающая дубль, отвергается с предупреждением.
+- _verify_suits: правка применяется; правка с дублем решается переспросом спорной
+  карты и пары, а если не решилась — первое чтение с предупреждением;
+- parse_json: при отсутствии/битом JSON бросает JSONError с сырым ответом в .raw.
 Запуск: python3 tests/test_verify.py"""
 import importlib.util, math, os, sys, tempfile
 from PIL import Image
@@ -129,17 +131,51 @@ check('3a правка масти без дубля применена',
       not warns and res[0]['top'][0] == 'As' and fixes and fixes[0]['from'] == 'Ah',
       (res, warns, fixes))
 
-# 3b. правка создаёт дубль ('Ah' -> 'Kh', переспрос подтвердил) → отвергнута
+# 3b. правка создаёт дубль ('Ah' -> 'Kh'); оба переспроса подтверждают дубль → первое
 second2 = list(NAMES)
 second2[0] = 'Kh'
 srv._verify_read = lambda im, p: (list(second2), 0.0)
 srv._card_is_red = lambda *a: True
 srv._ask_one_card = lambda *a: 'Kh'
 res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, None)
-srv._ask_one_card = lambda *a: None
-check('3b правка с дублем отвергнута',
-      any('дубль карты' in w for w in warns) and res[0]['top'][0] == 'Ah' and not fixes,
+check('3b дубль не разрешён → первое чтение, предупреждение',
+      any('масть не подтверждена: Ah/Kh' in w for w in warns)
+      and res[0]['top'][0] == 'Ah' and not fixes,
       (warns, res, fixes))
+
+# 3d. правка с дублем: переспрос спорной карты дал другую ('Ad') → применяем Ad
+srv._ask_one_card = lambda *a: 'Ad'
+res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, None)
+check('3d дубль: переспрос спорной → Ad',
+      not warns and res[0]['top'][0] == 'Ad'
+      and fixes == [{'from': 'Ah', 'to': 'Ad', 'position': 'bottom'}],
+      (warns, res[0]['top'][:2], fixes))
+
+# 3e. переспрос подтвердил 'Kh' (дубль), переспрос пары (Kh) дал 'Ks' → обе правки
+srv._ask_one_card = lambda im, cxy, step: 'Kh' if cxy[0] == 'Ah' else 'Ks'
+res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, None)
+check('3e дубль: переспрос пары → Ah→Kh и Kh→Ks',
+      not warns and res[0]['top'][:3] == ['Kh', 'Ks', 'Qh']
+      and {(f['from'], f['to']) for f in fixes} == {('Ah', 'Kh'), ('Kh', 'Ks')},
+      (warns, res[0]['top'][:3], fixes))
+
+# 3f. дубль с картой, выложенной другим игроком (taken) → пары нет, первое чтение
+srv._ask_one_card = lambda *a: 'Ad'
+second3 = list(NAMES)
+second3[0] = 'Ad'
+srv._verify_read = lambda im, p: (list(second3), 0.0)
+res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, ['Ad'])
+check('3f дубль с taken → первое чтение, предупреждение',
+      any('масть не подтверждена: Ah/Ad' in w for w in warns)
+      and res[0]['top'][0] == 'Ah' and not fixes,
+      (warns, res[0]['top'][:2], fixes))
+
+# 3g. JSONError несёт сырой ответ модели (для лога, не для UI)
+try:
+    srv.parse_json('не json, а просто текст модели')
+    check('3g JSONError', False, 'исключения не было')
+except srv.JSONError as e:
+    check('3g JSONError с raw', 'нет JSON' in str(e) and 'текст модели' in e.raw, (str(e), e.raw))
 
 # 3c. второе чтение не удалось → предупреждение, результат не тронут
 srv._verify_read = lambda im, p: (None, 0.0)
