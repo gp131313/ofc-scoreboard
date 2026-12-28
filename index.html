@@ -751,7 +751,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v100';
+const APP_VERSION = 'ofc-v101';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1952,23 +1952,19 @@ async function reescalate(opts){
       ' · уже ' + sec + ' с';
   };
   paint({});
-  const timer = setInterval(async () => {
-    try {
-      const r = await fetch('/api/recognize/progress?job=' + encodeURIComponent(job));
-      if (r.ok) paint((await r.json()).job || {});
-    } catch (e) {}
-  }, 1200);
   try {
     const r = await fetch('/api/recognize/again', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slot: opts.slot, taken: opts.taken || [], job: job })
     });
-    const d = await r.json();
+    let d = null;
+    try { d = await r.json(); } catch (e) {
+      return { ok: false, err: 'сервер распознавания ответил не JSON (HTTP ' + r.status + ')' };
+    }
+    if (d && d.pending) d = await waitJob(job, t0, (p) => paint(p));
     return { ok: r.ok && d.ok, d: d, err: d && d.error };
   } catch (e) {
     return { ok: false, err: String(e) };
-  } finally {
-    clearInterval(timer);
   }
 }
 
@@ -3779,19 +3775,36 @@ function renderRecogProgress(p, t0){
   }
 }
 
+/* Ждём результат фоновой задачи распознавания: POST /api/recognize (и /api/recognize/again)
+   теперь отвечает сразу {ok:true, pending:true, job}, а ход и итог приходят через
+   /api/recognize/progress. Так сделано потому, что KeenDNS-прокси на роутере обрывает
+   долгий POST и отдаёт HTML-страницу ошибки — клиент падал на разборе JSON
+   («Unexpected token '<'»). onProgress(job, t0) рисует ход, result/error — итог. */
+async function waitJob(job, t0, onProgress, timeoutMs){
+  const tEnd = Date.now() + (timeoutMs || 420000);
+  while (Date.now() < tEnd){
+    let j = null;
+    try {
+      const r = await fetch('/api/recognize/progress?job=' + encodeURIComponent(job));
+      if (r.ok) j = (await r.json()).job || null;
+    } catch (e) {}
+    if (j){
+      if (onProgress) onProgress(j, t0);
+      if (j.result) return j.result;
+      if (j.error) throw new Error(j.error);
+    }
+    await new Promise(res => setTimeout(res, 1200));
+  }
+  throw new Error('распознавание не ответило за ' + Math.round((timeoutMs || 420000) / 60000) + ' мин');
+}
+
 async function runRecognition(photo, altPhoto){
   const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   openModal('<h2>Распознаю расклады…</h2>' +
-    '<p class="muted" id="recog-msg" style="margin-top:0">Читает <b>Claude Haiku 5.5</b> (~8 секунд). Если найдём дубль или не все 13 карт — перечитаем вторым кадром и другой моделью.</p>' +
+    '<p class="muted" id="recog-msg" style="margin-top:0">Читает <b>Claude Haiku 5.5</b> (~3 секунды). Если найдём дубль или не все 13 карт — перечитаем вторым кадром и другой моделью.</p>' +
     '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i></div>' +
     '<div id="recog-esc" class="muted" style="margin:6px 0"></div>');
   const t0 = Date.now();
-  const timer = setInterval(async () => {
-    try {
-      const r = await fetch('/api/recognize/progress?job=' + encodeURIComponent(job));
-      if (r.ok) renderRecogProgress((await r.json()).job || {}, t0);
-    } catch (e) {}
-  }, 1200);
   try {
     // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
     // повтор такой карты в своём раскладе — ошибка чтения. Передаём их модели,
@@ -3816,8 +3829,12 @@ async function runRecognition(photo, altPhoto){
       } catch (e) {}
     }
     const res = await fetch('/api/recognize?job=' + encodeURIComponent(job) + takenQ + (altPhoto ? '&alt=1' : ''), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
-    const d = await res.json();
-    if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
+    let d = null;
+    try { d = await res.json(); } catch (e) {
+      throw new Error('сервер распознавания ответил не JSON (HTTP ' + res.status + ') — прокси или сервис недоступен');
+    }
+    if (d && d.pending) d = await waitJob(job, t0, renderRecogProgress);
+    if (!d || !d.ok) throw new Error((d && d.error) || 'ошибка распознавания');
     rcSel = null;
     rcPlayers = null;
     showRecognized(d);
@@ -3825,8 +3842,6 @@ async function runRecognition(photo, altPhoto){
     openModal('<h2>Не получилось распознать</h2><div class="err">' + escapeHtml(err.message || String(err)) +
       '</div><p class="muted">Проверьте, что планшет в домашней сети и сервис распознавания запущен (фото обрабатывается на CT 108).</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
-  } finally {
-    clearInterval(timer);
   }
 }
 

@@ -132,6 +132,73 @@ def recognize_again_post(slot=None, taken=None, progress=None, dev_id=None):
     return 200, res
 
 
+def _recognize_job_run(job, raw, taken, alt, dev, t0, ip):
+    """Распознавание в фоне для POST /api/recognize.
+
+    KeenDNS-прокси на роутере обрывает долгий POST (распознавание с эскалацией —
+    до 300 с) и отдаёт HTML-страницу ошибки: клиент падал на разборе JSON
+    («Unexpected token '<'»). Поэтому POST сразу отвечает {ok, pending, job}, а ход и
+    результат ложатся в RECOG_JOBS[job] — клиент забирает их через /api/recognize/progress."""
+    def prog(d):
+        _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
+                 problems=d.get('problems'), seconds=d.get('seconds'), done=False,
+                 model=d.get('model'), step_seconds=d.get('step_seconds'),
+                 step_est=d.get('step_est'))
+    try:
+        res = recognize(raw, taken=taken, progress=prog, alt_jpeg=alt)
+    except Exception as e:
+        log_event({'event': 'error', 'ip': ip, 'bytes': len(raw),
+                   'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})
+        _job_set(job, done=True, error='%s: %s' % (type(e).__name__, e),
+                 seconds=round(time.time() - t0, 1))
+        return
+    # Запоминаем фото: по месту (кто снимал) и по устройству — при дублях перечитаем
+    # его без новой съёмки.
+    slot = dev.get('player')
+    if res.get('ok'):
+        item = {'raw': raw, 'alt': alt, 'taken': list(taken or []), 'ts': time.time(),
+                'slot': slot if isinstance(slot, int) and not isinstance(slot, bool) else None}
+        if item['slot'] is not None:
+            LAST_PHOTOS['p:%d' % item['slot']] = item
+        if dev.get('id'):
+            LAST_PHOTOS['d:%s' % dev['id']] = item
+    log_event({'event': 'recognize', 'ip': ip, 'bytes': len(raw),
+               'path': res.get('path'), 'tries': res.get('tries'), 'escalated': res.get('escalated'),
+               'players': len(res.get('players') or []),
+               'positions': [p.get('position') for p in (res.get('players') or [])],
+               'taken': len(taken or []),
+               'warnings': res.get('warnings') or [],
+               'seconds': res.get('seconds'), 'cost': res.get('cost'),
+               'wall': round(time.time() - t0, 1)})
+    _job_set(job, done=True, seconds=res.get('seconds'), path=res.get('path'),
+             tries=res.get('tries'), stage='готово', problems=0, result=res)
+
+
+def _recognize_again_job_run(job, slot, taken2, dev, who):
+    """Фоновая версия POST /api/recognize/again (см. _recognize_job_run)."""
+    def prog(d):
+        _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
+                 problems=d.get('problems'), seconds=d.get('seconds'), done=False,
+                 model=d.get('model'), step_seconds=d.get('step_seconds'),
+                 step_est=d.get('step_est'))
+    try:
+        code, res = recognize_again_post(slot, taken2, progress=prog, dev_id=dev.get('id'))
+    except Exception as e:
+        log_event({'event': 'again_error', 'slot': slot,
+                   'error': '%s: %s' % (type(e).__name__, e)})
+        _job_set(job, done=True, error='%s: %s' % (type(e).__name__, e))
+        return
+    log_event({'event': 'recognize_again', 'slot': slot, 'by': who, 'code': code,
+               'path': res.get('path'), 'tries': res.get('tries'),
+               'warnings': res.get('warnings') or [], 'seconds': res.get('seconds'),
+               'cost': res.get('cost')})
+    if code == 200:
+        _job_set(job, done=True, seconds=res.get('seconds'), path=res.get('path'),
+                 tries=res.get('tries'), stage='готово', problems=0, result=res)
+    else:
+        _job_set(job, done=True, error=res.get('error') or ('код %s' % code))
+
+
 def log_event(rec):
     """Журнал распознаваний (JSONL): время, расклады, предупреждения, длительность, стоимость."""
     try:
@@ -2013,13 +2080,16 @@ class Handler(BaseHTTPRequestHandler):
             tk = body.get('taken')
             taken2 = parse_taken(','.join(tk)) if isinstance(tk, list) else None
             job2 = str(body.get('job') or '')[:64]
-            def prog2(d):
-                _job_set(job2, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
-                         problems=d.get('problems'), seconds=d.get('seconds'), done=False,
-                         model=d.get('model'), step_seconds=d.get('step_seconds'),
-                         step_est=d.get('step_est'))
+            if job2:
+                # Асинхронно (см. /api/recognize): долгий POST обрывает KeenDNS-прокси.
+                _job_set(job2, try_=0, max_=5, stage='перечитываю фото', problems=None,
+                         seconds=0.0, done=False)
+                threading.Thread(target=_recognize_again_job_run, daemon=True,
+                                 args=(job2, slot, taken2, dev, who)).start()
+                self._send(202, {'ok': True, 'pending': True, 'job': job2})
+                return
             try:
-                code, res = recognize_again_post(slot, taken2, progress=prog2 if job2 else None,
+                code, res = recognize_again_post(slot, taken2, progress=None,
                                                  dev_id=dev.get('id'))
             except Exception as e:
                 log_event({'event': 'again_error', 'slot': slot, 'error': '%s: %s' % (type(e).__name__, e)})
@@ -2064,15 +2134,6 @@ class Handler(BaseHTTPRequestHandler):
         job = (q.get('job') or [''])[0][:64]
         try:
             taken = parse_taken((q.get('taken') or [''])[0])
-            if job:
-                _job_set(job, try_=0, max_=5, stage='отправка фото', problems=None,
-                         seconds=0.0, done=False)
-
-            def prog(d):
-                _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
-                         problems=d.get('problems'), seconds=d.get('seconds'), done=False,
-                         model=d.get('model'), step_seconds=d.get('step_seconds'),
-                         step_est=d.get('step_est'))
 
             alt = None
             ka = 'd:%s' % dev.get('id') if dev.get('id') else None
@@ -2087,7 +2148,18 @@ class Handler(BaseHTTPRequestHandler):
                     a = LAST_ALT.pop(ka)
                     if time.time() - a.get('ts', 0) <= LAST_ALT_TTL:
                         alt = a.get('raw')
-            res = recognize(raw, taken=taken, progress=prog, alt_jpeg=alt)
+            if job:
+                # Асинхронно: долгий POST обрывает KeenDNS-прокси (отдаёт HTML вместо
+                # JSON → «Unexpected token '<'»). Фото приняли, задача пошла; ход и
+                # результат — через /api/recognize/progress (job.result).
+                _job_set(job, try_=0, max_=5, stage='отправка фото', problems=None,
+                         seconds=0.0, done=False)
+                threading.Thread(target=_recognize_job_run, daemon=True,
+                                 args=(job, raw, taken, alt, dev, t0,
+                                       self.client_address[0])).start()
+                self._send(202, {'ok': True, 'pending': True, 'job': job})
+                return
+            res = recognize(raw, taken=taken, progress=None, alt_jpeg=alt)
         except Exception as e:
             log_event({'event': 'error', 'ip': self.client_address[0], 'bytes': len(raw),
                        'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})

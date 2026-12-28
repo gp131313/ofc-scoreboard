@@ -220,6 +220,33 @@ check('T11 плохой slot -> 400', st == 400, (st, d))
 st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': None})
 check('T12 again по последнему фото устройства (slot=null) -> 200', st == 200 and d.get('by_dev') is True, (st, d))
 
+# ── async-контракт (KeenDNS-прокси рвёт долгий POST и отдаёт HTML вместо JSON) ──
+def wait_job(job, tok='tok1', limit=60):
+    for _ in range(limit):
+        _, d_ = req('GET', '/api/recognize/progress?job=' + job, tok)
+        j = d_.get('job') or {}
+        if j.get('result') or j.get('error'):
+            return j
+        time.sleep(0.05)
+    return {}
+
+st, d = req('POST', '/api/recognize?job=jT13', 'tok1', raw=jpeg())
+check('T13 POST с job отвечает сразу 202 pending',
+      st == 202 and d.get('pending') is True and d.get('job') == 'jT13', (st, d))
+j = wait_job('jT13')
+check('T13b результат приходит через progress (job.result)',
+      bool((j.get('result') or {}).get('players')), j)
+
+st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 6, 'job': 'jT14'})
+check('T14 again с job -> 202 pending', st == 202 and d.get('pending') is True, (st, d))
+j = wait_job('jT14')
+check('T14b ошибка again приходит в job.error', 'фото не сохранилось' in (j.get('error') or ''), j)
+
+st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 1, 'job': 'jT15'})
+check('T15 again с job по сохранённому фото -> 202', st == 202, (st, d))
+j = wait_job('jT15')
+check('T15b результат again в job.result', bool((j.get('result') or {}).get('players')), j)
+
 httpd.shutdown()
 shutil.rmtree(SDIR, ignore_errors=True)
 print('── ИТОГО: %d провалов' % len(fails))
