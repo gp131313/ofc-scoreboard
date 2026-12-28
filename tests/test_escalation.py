@@ -18,9 +18,9 @@ spec.loader.exec_module(srv)
 
 from PIL import Image
 
-def jpeg(w=400, h=300):
+def jpeg(w=400, h=300, color=(120, 130, 140)):
     b = io.BytesIO()
-    Image.new('RGB', (w, h), (120, 130, 140)).save(b, 'JPEG')
+    Image.new('RGB', (w, h), color).save(b, 'JPEG')
     return b.getvalue()
 
 RANKS = '23456789TJQKA'; SUITS = 'shdc'
@@ -56,14 +56,16 @@ def check(name, cond, extra=''):
 srv._verify_suits = lambda im, pls, res, deck_limit, taken=None: (res, 0.0, [], [])
 srv.ask = lambda *a, **k: (_ for _ in ()).throw(AssertionError('ask не должен вызываться'))
 
-def run(whole_answers, crops_answer, taken=None):
+def run(whole_answers, crops_answer, taken=None, alt=None):
     """whole_answers — список ответов для ступеней whole по очереди (dict lines / None),
-    crops_answer — (result, cost, warnings)."""
+    crops_answer — (result, cost, warnings); alt — второй кадр серии (байты JPEG)."""
     calls = []
+    imgs = []
     wa = list(whole_answers)
 
     def fake_whole(im, temperature=0, taken=None, model=None):
         calls.append(('whole', model, temperature))
+        imgs.append(im)
         a = wa.pop(0) if wa else None
         if a is None:
             return [], 0.01
@@ -77,9 +79,10 @@ def run(whole_answers, crops_answer, taken=None):
     srv._whole_players, srv._recognize_crops = fake_whole, fake_crops
     prog = []
     try:
-        res = srv.recognize(jpeg(), taken=taken, progress=prog.append)
+        res = srv.recognize(jpeg(), taken=taken, progress=prog.append, alt_jpeg=alt)
     finally:
         srv._whole_players, srv._recognize_crops = orig_w, orig_c
+    run.imgs = imgs
     return res, prog, calls
 
 # T1: первая ступень чистая -> сразу готово, без эскалации
@@ -130,6 +133,22 @@ check('T0 дедлайн: 1 ступень и остановка по време
       len(calls) == 1 and any('остановлена по времени' in w for w in (res.get('warnings') or [])), (calls, res))
 srv.ESC_DEADLINE = 120
 
+# TA: второй кадр серии — вторая ступень читает его (тот же запрос, другое фото)
+ALT = jpeg(color=(20, 200, 60))
+res, prog, calls = run([dup1, good], ([], 0.0, []), alt=ALT)
+check('TA1 со вторым кадром: дубль на первом -> чисто на втором, tries=2',
+      res.get('tries') == 2 and res.get('path') == 'whole', res)
+check('TA2 вторая ступень — второй кадр серии (MODEL, t=0), без повтора t=0.35',
+      [c[1:] for c in calls] == [(srv.MODEL, 0.0), (srv.MODEL, 0.0)], calls)
+check('TA3 прогресс: подпись «второй кадр серии»', any('второй кадр' in (p.get('stage') or '') for p in prog), prog)
+imgs = run.imgs
+check('TA4 вторая ступень получила именно второй кадр (цвет другой)',
+      len(imgs) == 2 and imgs[0].getpixel((5, 5))[1] < 160 and imgs[1].getpixel((5, 5))[1] > 160,
+      [im.getpixel((5, 5)) for im in imgs])
+res, prog, calls = run([dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, []), alt=b'\xff\xd8\x00\xff\x00')
+check('TA5 битый второй кадр — игнорируется, лестница старая (t=0.35)',
+      len(calls) >= 2 and calls[1][2] == 0.35, calls)
+
 # ── HTTP: /api/recognize/progress, /api/recognize/again ──
 th = lambda t: hashlib.sha256(t.encode()).hexdigest()
 devs = {'devices': [
@@ -139,9 +158,13 @@ devs = {'devices': [
 ], 'invites': [], 'pin_sha': hashlib.sha256(b'ofc-pin:123456').hexdigest()}
 json.dump(devs, open(os.path.join(SDIR, 'ofc-devices.json'), 'w'))
 
-srv.recognize = lambda raw, taken=None, progress=None: {'ok': True, 'players': [ph(0)], 'warnings': [],
-                                                        'path': 'whole', 'tries': 2, 'escalated': False,
-                                                        'seconds': 0.1, 'cost': 0.2}
+seen_alt = {}
+def fake_recognize(raw, taken=None, progress=None, alt_jpeg=None):
+    seen_alt.clear(); seen_alt['alt'] = alt_jpeg
+    return {'ok': True, 'players': [ph(0)], 'warnings': [],
+            'path': 'whole', 'tries': 2, 'escalated': False,
+            'seconds': 0.1, 'cost': 0.2}
+srv.recognize = fake_recognize
 httpd = srv.ThreadingHTTPServer(('127.0.0.1', PORT), srv.Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
@@ -170,6 +193,15 @@ check('T7 progress неизвестного job -> 200 unknown', st == 200 and d
 
 st, d = req('GET', '/api/recognize/progress?job=nope', None)
 check('T7b progress без токена -> 401', st == 401, (st, d))
+
+st, d = req('POST', '/api/recognize/alt', None, raw=jpeg())
+check('T5e alt без токена -> 401', st == 401, (st, d))
+st, d = req('POST', '/api/recognize/alt', 'tok1', raw=jpeg(color=(10, 10, 200)))
+check('T5f alt с токеном -> 200', st == 200 and d.get('ok') is True, (st, d))
+st, d = req('POST', '/api/recognize?job=&alt=1', 'tok1', raw=jpeg())
+check('T5g названный alt передан в recognize (одноразово)', st == 200 and seen_alt.get('alt') is not None, (st, d))
+st, d = req('POST', '/api/recognize?job=&alt=1', 'tok1', raw=jpeg())
+check('T5h второй раз alt уже не подставляется', st == 200 and seen_alt.get('alt') is None, (st, d))
 
 st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 1, 'taken': []})
 check('T8 again по сохранённому фото -> 200, slot=1', st == 200 and d.get('slot') == 1, (st, d))

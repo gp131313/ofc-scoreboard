@@ -717,7 +717,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v97';
+const APP_VERSION = 'ofc-v98';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3715,6 +3715,7 @@ function showRecognized(d){
 }
 
 let lastRecognitionPhoto = null;
+let lastRecognitionAlt = null;   // второй кадр серии: уйдёт на сервер заранее, читается при эскалации
 
 /* Ход распознавания: пока идёт эскалация, показываем пользователю, какая попытка,
    что она читает и сколько уже секунд — распознавание становится дольше обычного. */
@@ -3735,7 +3736,7 @@ function renderRecogProgress(p, t0){
   }
 }
 
-async function runRecognition(photo){
+async function runRecognition(photo, altPhoto){
   const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   openModal('<h2>Распознаю расклады…</h2><p class="muted" id="recog-msg">Фото отправлено, модель читает карты. Обычно 5–10 секунд — не закрывайте окно.</p><div id="recog-esc" class="muted" style="margin:8px 0"></div><div class="spinner"></div>');
   const t0 = Date.now();
@@ -3761,7 +3762,14 @@ async function runRecognition(photo){
       cnt.forEach((n, c) => { if (n >= li) list.push(c); });
       if (list.length) takenQ = '&taken=' + encodeURIComponent(list.join(','));
     }
-    const res = await fetch('/api/recognize?job=' + encodeURIComponent(job) + takenQ, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
+    // Второй кадр серии уходит заранее и параллельно: если начнётся эскалация,
+    // сервер прочитает его (флаг alt=1 — подождать кадр до 2 с)
+    if (altPhoto){
+      try {
+        fetch('/api/recognize/alt', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: altPhoto }).catch(() => {});
+      } catch (e) {}
+    }
+    const res = await fetch('/api/recognize?job=' + encodeURIComponent(job) + takenQ + (altPhoto ? '&alt=1' : ''), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
     const d = await res.json();
     if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
     rcSel = null;
@@ -3924,9 +3932,15 @@ async function captureBest(v, stream){
   shots.sort((a, b) => b.score - a.score);
   const best = shots[0];
   window.__lastShot = { n: shots.length, edge: +best.edge.toFixed(2), over: +best.over.toFixed(3) };
-  return await new Promise((resolve, reject) => {
-    best.cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', 0.85);
+  const enc = cv => new Promise((resolve, reject) => {
+    cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', 0.85);
   });
+  const bestBlob = await enc(best.cv);
+  // второй кадр серии — на случай эскалации (дубли/неполный расклад): модель прочитает
+  // другой момент, а не тот же снимок; кодируем только если он есть
+  let altBlob = null;
+  if (shots.length > 1){ try { altBlob = await enc(shots[1].cv); } catch (e) { altBlob = null; } }
+  return { best: bestBlob, alt: altBlob };
 }
 
 /* Автосканирования кадра больше нет (26.12.2026): камера только показывает поток,
@@ -4034,9 +4048,9 @@ async function stageTakeShot(){
   if (stageBusy || !stageStream) return;
   stageBusy = true;
   const v = $('stage-video');
-  let photo;
+  let cap;
   try{
-    photo = await captureBest(v, stageStream);
+    cap = await captureBest(v, stageStream);
   }catch(err){
     stageBusy = false;
     toast('Не удалось снять кадр: ' + (err.message || err));
@@ -4046,8 +4060,9 @@ async function stageTakeShot(){
   shootMode = false;
   try{ renderDeal(); }catch(e){}   // вернуть обычный вид раздела (карты видны под окном распознавания)
   stageCamStop();
-  lastRecognitionPhoto = photo;
-  await runRecognition(photo);
+  lastRecognitionPhoto = cap.best;
+  lastRecognitionAlt = cap.alt || null;
+  await runRecognition(cap.best, lastRecognitionAlt);
 }
 async function photoSecureUrl(){
   if (location.protocol === 'https:') return null;
@@ -4077,6 +4092,7 @@ $('file-photo').onchange = async (e) => {
   e.target.value = '';
   try {
     lastRecognitionPhoto = await shrinkPhoto(f, 1600, 0.85);
+    lastRecognitionAlt = null;
     await runRecognition(lastRecognitionPhoto);
   } catch (err) {
     openModal('<h2>Не получилось открыть фото</h2><div class="err">' + escapeHtml(err.message || String(err)) + '</div><button class="btn" onclick="closeModal()">Закрыть</button>');

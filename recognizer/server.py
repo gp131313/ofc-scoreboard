@@ -36,14 +36,31 @@ MODEL_ALT = 'google/gemini-3.7-flash'             # вторая модель д
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
 # Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
 # пробуем следующую ступень — до положительного результата или конца лестницы.
-# Ступени: (режим, модель, temperature, подпись).
-ESCALATION = [
-    ('whole', MODEL, 0.0, 'быстрый путь'),
-    ('whole', MODEL, 0.35, 'быстрый путь, повтор'),
-    ('whole', MODEL_ALT, 0.0, 'другая модель'),
-    ('crops', MODEL_PRO, 0.0, 'кропы на каждого'),
-    ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор'),
-]
+# Ступени: (режим, модель, temperature, подпись, второй_кадр).
+# Если клиент прислал второй кадр серии — со 2-й ступени читаем его (другой момент,
+# другой смаз/блик), иначе остаётся повтор с temperature.
+def _escalation_ladder(has_alt):
+    if has_alt:
+        return [
+            ('whole', MODEL, 0.0, 'быстрый путь', False),
+            ('whole', MODEL, 0.0, 'второй кадр серии', True),
+            ('whole', MODEL_ALT, 0.0, 'другая модель', False),
+            ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False),
+            ('crops', MODEL_PRO, 0.0, 'кропы на каждого, второй кадр', True),
+        ]
+    return [
+        ('whole', MODEL, 0.0, 'быстрый путь', False),
+        ('whole', MODEL, 0.35, 'быстрый путь, повтор', False),
+        ('whole', MODEL_ALT, 0.0, 'другая модель', False),
+        ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False),
+        ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False),
+    ]
+
+
+# Второй кадр серии, присланный клиентом до основного фото (одноразово):
+# 'd:<dev_id>' -> {'raw': bytes, 'ts': float}. При эскалации читаем его, а не тот же снимок.
+LAST_ALT = {}
+LAST_ALT_TTL = 90
 # Сколько секунд максимум длится эскалация: дольше пользователь ждать не будет
 # (окно распознавания показывает ход и время). Первая ступень всегда запускается.
 ESC_DEADLINE = 120
@@ -93,7 +110,7 @@ def recognize_again_post(slot=None, taken=None, progress=None, dev_id=None):
         return 409, {'ok': False, 'error': 'фото не сохранилось — снимите стол заново',
                      'slot': slot}
     res = recognize(rec['raw'], taken=taken if taken is not None else rec.get('taken'),
-                    progress=progress)
+                    progress=progress, alt_jpeg=rec.get('alt'))
     res['slot'] = rec.get('slot')
     res['by_dev'] = bool(dev_id and not isinstance(slot, int))
     return 200, res
@@ -619,10 +636,11 @@ def _verify_suits(im, pls, result, deck_limit, taken):
     return result, cost, warnings, fixes_all
 
 
-def recognize(raw_jpeg, taken=None, progress=None):
+def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
     """taken — карты, уже выложенные у других игроков: повтор такой карты
     в этом раскладе = ошибка чтения (одна колода 52 карты).
-    progress — колбэк(ход эскалации) для оповещения клиента: {'try','max','stage','problems','seconds'}."""
+    progress — колбэк(ход эскалации) для оповещения клиента: {'try','max','stage','problems','seconds'}.
+    alt_jpeg — второй кадр серии: при эскалации читаем его (другой момент, другой смаз/блик)."""
     t0 = time.time()
     im = Image.open(io.BytesIO(raw_jpeg)).convert('RGB')
     # EXIF-поворот
@@ -631,6 +649,19 @@ def recognize(raw_jpeg, taken=None, progress=None):
         im = ImageOps.exif_transpose(im)
     except Exception:
         pass
+    im_alt = None
+    if alt_jpeg:
+        try:
+            cand = Image.open(io.BytesIO(alt_jpeg)).convert('RGB')
+            try:
+                from PIL import ImageOps
+                cand = ImageOps.exif_transpose(cand)
+            except Exception:
+                pass
+            im_alt = cand      # размер не сверяем: кропы и bbox считаются по своему кадру
+        except Exception:
+            im_alt = None
+    ladder = _escalation_ladder(im_alt is not None)
     cost_box = [0.0]
     warnings = []
     best = None          # (проблем, результат, путь, pls, deck_limit) — лучшая попытка
@@ -644,18 +675,18 @@ def recognize(raw_jpeg, taken=None, progress=None):
         if not progress:
             return
         try:
-            progress({'try': no, 'max': len(ESCALATION), 'stage': stage,
+            progress({'try': no, 'max': len(ladder), 'stage': stage,
                       'problems': problems, 'seconds': round(time.time() - t0, 1)})
         except Exception:
             pass
 
-    def clean_result(result, deck_limit, pls=None, path='whole', stage=''):
+    def clean_result(result, deck_limit, pls=None, path='whole', stage='', cur_im=None):
         """0 проблем -> верификация мастей и готовый ответ; иначе None."""
         sc = _problem_score(result, deck_limit, taken)
         if sc:
             return None, sc
         if path == 'whole':
-            result, c3, w3, fixes = _verify_suits(im, pls, result, deck_limit, taken)
+            result, c3, w3, fixes = _verify_suits(cur_im or im, pls, result, deck_limit, taken)
             cost_add(c3)
             warnings.extend(w3)
             if fixes:
@@ -664,17 +695,18 @@ def recognize(raw_jpeg, taken=None, progress=None):
                 'tries': tried, 'escalated': tried > 2,
                 'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}, 0
 
-    # Лестница эскалации: быстрый путь (whole) -> повтор -> другая модель -> кропы -> повтор кропов.
-    # Останавливаемся на первом положительном результате (нет '??' и нет дублей сверх лимита).
-    for step, (mode, model, temp, label) in enumerate(ESCALATION):
+    # Лестница эскалации: быстрый путь (whole) -> второй кадр серии (или повтор) -> другая модель
+    # -> кропы -> кропы со второго кадра. Останавливаемся на первом положительном результате.
+    for step, (mode, model, temp, label, use_alt) in enumerate(ladder):
         if step and time.time() - t0 > ESC_DEADLINE:
             warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
             break
         tried = step + 1
+        cur_im = im_alt if (use_alt and im_alt is not None) else im
         note(tried, label)
         if mode == 'whole':
             try:
-                pls, c = _whole_players(im, temperature=temp, taken=taken, model=model)
+                pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model)
             except Exception as e:
                 log_event({'event': 'whole_error', 'attempt': tried, 'model': model,
                            'error': '%s: %s' % (type(e).__name__, e)})
@@ -691,7 +723,7 @@ def recognize(raw_jpeg, taken=None, progress=None):
                 warnings.append(label + ': не у всех раскладов 13 карт')
                 continue
             deck_limit = 2 if len(result) > 4 else 1
-            done, sc = clean_result(result, deck_limit, pls=pls, path='whole', stage=label)
+            done, sc = clean_result(result, deck_limit, pls=pls, path='whole', stage=label, cur_im=cur_im)
             if done:
                 done['cost'] = round(cost_box[0], 2)
                 return done
@@ -700,11 +732,11 @@ def recognize(raw_jpeg, taken=None, progress=None):
                 best = (sc, result, 'whole', pls, deck_limit)
             continue
         # режим 'crops': bbox + кроп на каждого (pro-модель) — медленно, но точнее
-        result, c2, w2 = _recognize_crops(im, taken=taken, temperature=temp)
+        result, c2, w2 = _recognize_crops(cur_im, taken=taken, temperature=temp)
         cost_add(c2)
         warnings.extend(w2)
         deck_limit = 2 if len(result) > 4 else 1
-        done, sc = clean_result(result, deck_limit, path='crops', stage=label)
+        done, sc = clean_result(result, deck_limit, path='crops', stage=label, cur_im=cur_im)
         if done:
             done['cost'] = round(cost_box[0], 2)
             return done
@@ -1953,6 +1985,22 @@ class Handler(BaseHTTPRequestHandler):
                        'cost': res.get('cost')})
             self._send(code, res)
             return
+        if self.path.startswith('/api/recognize/alt'):
+            # Второй кадр серии: клиент присылает его перед основным фото; сервер хранит
+            # его и читает при эскалации (одноразово, TTL 90 с) — другой кадр вместо повтора.
+            dev, rcode, rerr = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(rcode, rerr)
+                return
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > MAX_BODY:
+                self._send(413, {'ok': False, 'error': 'пустое или слишком большое фото (%d байт)' % n})
+                return
+            raw = self.rfile.read(n)
+            if dev.get('id'):
+                LAST_ALT['d:%s' % dev['id']] = {'raw': raw, 'ts': time.time()}
+            self._send(200, {'ok': True, 'bytes': len(raw)})
+            return
         if not self.path.startswith('/api/recognize'):
             self._send(404, {'ok': False, 'error': 'not found'})
             return
@@ -1971,14 +2019,27 @@ class Handler(BaseHTTPRequestHandler):
         try:
             taken = parse_taken((q.get('taken') or [''])[0])
             if job:
-                _job_set(job, try_=0, max_=len(ESCALATION), stage='отправка фото', problems=None,
+                _job_set(job, try_=0, max_=5, stage='отправка фото', problems=None,
                          seconds=0.0, done=False)
 
             def prog(d):
                 _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
                          problems=d.get('problems'), seconds=d.get('seconds'), done=False)
 
-            res = recognize(raw, taken=taken, progress=prog)
+            alt = None
+            ka = 'd:%s' % dev.get('id') if dev.get('id') else None
+            if ka:
+                # клиент шлёт второй кадр параллельно с основным и ставит alt=1:
+                # ждём его чуть-чуть (обычно он приходит раньше основного фото)
+                if (q.get('alt') or [''])[0] == '1':
+                    waited = 0.0
+                    while ka not in LAST_ALT and waited < 2.0:
+                        time.sleep(0.05); waited += 0.05
+                if ka in LAST_ALT:
+                    a = LAST_ALT.pop(ka)
+                    if time.time() - a.get('ts', 0) <= LAST_ALT_TTL:
+                        alt = a.get('raw')
+            res = recognize(raw, taken=taken, progress=prog, alt_jpeg=alt)
         except Exception as e:
             log_event({'event': 'error', 'ip': self.client_address[0], 'bytes': len(raw),
                        'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})
@@ -1990,7 +2051,7 @@ class Handler(BaseHTTPRequestHandler):
         # его без новой съёмки.
         slot = dev.get('player')
         if res.get('ok'):
-            item = {'raw': raw, 'taken': list(taken or []), 'ts': time.time(),
+            item = {'raw': raw, 'alt': alt, 'taken': list(taken or []), 'ts': time.time(),
                     'slot': slot if isinstance(slot, int) and not isinstance(slot, bool) else None}
             if item['slot'] is not None:
                 LAST_PHOTOS['p:%d' % item['slot']] = item
