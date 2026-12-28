@@ -32,12 +32,71 @@ ENV_PATH = os.path.expanduser('~/.hermes/.env')
 KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.6-flash'                 # быстрая: всё фото одним запросом (~5 с)
+MODEL_ALT = 'google/gemini-3.7-flash'             # вторая модель для эскалации (другое чтение)
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
+# Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
+# пробуем следующую ступень — до положительного результата или конца лестницы.
+# Ступени: (режим, модель, temperature, подпись).
+ESCALATION = [
+    ('whole', MODEL, 0.0, 'быстрый путь'),
+    ('whole', MODEL, 0.35, 'быстрый путь, повтор'),
+    ('whole', MODEL_ALT, 0.0, 'другая модель'),
+    ('crops', MODEL_PRO, 0.0, 'кропы на каждого'),
+    ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор'),
+]
+# Сколько секунд максимум длится эскалация: дольше пользователь ждать не будет
+# (окно распознавания показывает ход и время). Первая ступень всегда запускается.
+ESC_DEADLINE = 120
+# Последние фото раскладов по месту (кто снимал): нужны, чтобы при дублях
+# перечитать проблемное фото без повторной съёмки.
+LAST_PHOTOS = {}
+LAST_PHOTO_TTL = 1800
+# Прогресс распознавания по job-id: клиент опрашивает /api/recognize/progress.
+RECOG_JOBS = {}
+RECOG_JOB_TTL = 900
 MAX_BODY = 16 * 1024 * 1024
 STATE_DIR = os.environ.get('OFC_STATE_DIR') or os.path.expanduser('~/.hermes/state')
 LOG_PATH = os.path.join(STATE_DIR, 'ofc-recognize.log')
 ASK_SEM = threading.Semaphore(4)   # одновременно к RouterAI — не больше 4 запросов
 ASK_ATTEMPTS = 3                   # повторы при сетевой ошибке/429/5xx
+
+
+def _job_set(jid, **kw):
+    """Состояние задачи распознавания (для опроса прогресса клиентом)."""
+    if not jid:
+        return
+    if 'try_' in kw:
+        kw['try'] = kw.pop('try_')
+    now = time.time()
+    j = RECOG_JOBS.setdefault(jid, {'started': now})
+    j.update(kw)
+    j['updated'] = now
+    if len(RECOG_JOBS) > 50:
+        cut = now - RECOG_JOB_TTL
+        for k in [k for k, v in RECOG_JOBS.items() if v.get('updated', 0) < cut]:
+            RECOG_JOBS.pop(k, None)
+
+
+def recognize_again_post(slot=None, taken=None, progress=None, dev_id=None):
+    """Перечитать сохранённое фото (по месту или последнее фото устройства) с эскалацией —
+    когда нашлись дубли. Возвращает (код, ответ) в формате /api/recognize плюс 'slot'."""
+    now = time.time()
+    for k in list(LAST_PHOTOS):
+        if now - LAST_PHOTOS[k].get('ts', 0) > LAST_PHOTO_TTL:
+            LAST_PHOTOS.pop(k, None)
+    rec = None
+    if isinstance(slot, int) and not isinstance(slot, bool):
+        rec = LAST_PHOTOS.get('p:%d' % slot)
+    elif dev_id:
+        rec = LAST_PHOTOS.get('d:%s' % dev_id)
+    if not rec:
+        return 409, {'ok': False, 'error': 'фото не сохранилось — снимите стол заново',
+                     'slot': slot}
+    res = recognize(rec['raw'], taken=taken if taken is not None else rec.get('taken'),
+                    progress=progress)
+    res['slot'] = rec.get('slot')
+    res['by_dev'] = bool(dev_id and not isinstance(slot, int))
+    return 200, res
 
 
 def log_event(rec):
@@ -315,10 +374,35 @@ def _issues(pls, deck_limit, taken=None):
     return bad
 
 
-def _whole_players(im, temperature=0, taken=None):
+def _problem_score(pls, deck_limit, taken=None):
+    """Число бед в результате: '??' + дубли сверх лимита колод (с учётом taken).
+    0 — положительный результат (эскалацию можно останавливать)."""
+    n = 0
+    if not pls:
+        return 1000              # ни одного расклада — не положительный результат
+    for pl in pls:
+        cards = pl['top'] + pl['mid'] + pl['bot']
+        if len(cards) != 13:
+            n += 13            # неполный расклад — не положительный результат
+        n += sum(1 for c in cards if c == '??')
+    copies = {}
+    for i, pl in enumerate(pls):
+        for c in pl['top'] + pl['mid'] + pl['bot']:
+            if c != '??':
+                copies.setdefault(c, []).append(i)
+    for c in (taken or []):
+        if c in copies:
+            copies[c].append(-1)
+    for owners in copies.values():
+        if len(owners) > deck_limit:
+            n += len(owners) - deck_limit
+    return n
+
+
+def _whole_players(im, temperature=0, taken=None, model=None):
     """Один запрос: все расклады и все карты с координатами (P_WHOLE)."""
     txt, c = ask([{'type': 'text', 'text': P_WHOLE + taken_hint(taken)}, img_block(im, 1200)],
-                 max_tokens=8000, temperature=temperature)
+                 max_tokens=8000, temperature=temperature, model=model)
     obj = parse_json(txt)
     players = obj.get('players') if isinstance(obj, dict) else None
     out = []
@@ -535,9 +619,10 @@ def _verify_suits(im, pls, result, deck_limit, taken):
     return result, cost, warnings, fixes_all
 
 
-def recognize(raw_jpeg, taken=None):
+def recognize(raw_jpeg, taken=None, progress=None):
     """taken — карты, уже выложенные у других игроков: повтор такой карты
-    в этом раскладе = ошибка чтения (одна колода 52 карты)."""
+    в этом раскладе = ошибка чтения (одна колода 52 карты).
+    progress — колбэк(ход эскалации) для оповещения клиента: {'try','max','stage','problems','seconds'}."""
     t0 = time.time()
     im = Image.open(io.BytesIO(raw_jpeg)).convert('RGB')
     # EXIF-поворот
@@ -546,50 +631,103 @@ def recognize(raw_jpeg, taken=None):
         im = ImageOps.exif_transpose(im)
     except Exception:
         pass
-    cost = 0.0
+    cost_box = [0.0]
     warnings = []
+    best = None          # (проблем, результат, путь, pls, deck_limit) — лучшая попытка
+    tried = 0
 
-    # 1) Быстрый путь: всё фото одним запросом (обычно ~5 с и ~0.2 ₽ вместо 45–60 с и 4 ₽).
-    #    Вторая попытка — с temperature 0.35: чтение недетерминировано.
-    for attempt in range(2):
+    def cost_add(c):
+        cost_box[0] += c
+
+    def note(no, stage, problems=None):
+        """Оповестить клиента о ходе эскалации (если задан job)."""
+        if not progress:
+            return
         try:
-            pls, c = _whole_players(im, temperature=(0 if attempt == 0 else 0.35), taken=taken)
-        except Exception as e:
-            log_event({'event': 'whole_error', 'attempt': attempt + 1,
-                       'error': '%s: %s' % (type(e).__name__, e)})
-            warnings.append('быстрый путь, попытка %d: %s' % (attempt + 1, e))
-            continue
-        cost += c
-        if not pls:
-            warnings.append('быстрый путь: расклады не найдены')
-            continue
-        result = [{'position': p['position'], 'top': p['lines']['top'], 'mid': p['lines']['mid'],
-                   'bot': p['lines']['bot'], 'bbox': p['bbox']}
-                  for p in pls if p['lines']]
-        if len(result) != len(pls):
-            warnings.append('быстрый путь: не у всех раскладов 13 карт')
-            continue
-        deck_limit = 2 if len(result) > 4 else 1
-        if not _issues(result, deck_limit, taken):
+            progress({'try': no, 'max': len(ESCALATION), 'stage': stage,
+                      'problems': problems, 'seconds': round(time.time() - t0, 1)})
+        except Exception:
+            pass
+
+    def clean_result(result, deck_limit, pls=None, path='whole', stage=''):
+        """0 проблем -> верификация мастей и готовый ответ; иначе None."""
+        sc = _problem_score(result, deck_limit, taken)
+        if sc:
+            return None, sc
+        if path == 'whole':
             result, c3, w3, fixes = _verify_suits(im, pls, result, deck_limit, taken)
-            cost += c3
-            warnings += w3
-            out = {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'whole',
-                   'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+            cost_add(c3)
+            warnings.extend(w3)
             if fixes:
-                out['suit_fixes'] = fixes
                 log_event({'event': 'suit_fixes', 'fixes': fixes})
-            return out
+        return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': path,
+                'tries': tried, 'escalated': tried > 2,
+                'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}, 0
 
-    # 2) Фолбэк: bbox всех раскладов + кроп на каждого (pro-модель) — медленно, но проверено.
-    result, c2, w2 = _recognize_crops(im, taken=taken)
-    cost += c2
-    warnings += w2
-    return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': 'crops',
-            'seconds': round(time.time() - t0, 1), 'cost': round(cost, 2)}
+    # Лестница эскалации: быстрый путь (whole) -> повтор -> другая модель -> кропы -> повтор кропов.
+    # Останавливаемся на первом положительном результате (нет '??' и нет дублей сверх лимита).
+    for step, (mode, model, temp, label) in enumerate(ESCALATION):
+        if step and time.time() - t0 > ESC_DEADLINE:
+            warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
+            break
+        tried = step + 1
+        note(tried, label)
+        if mode == 'whole':
+            try:
+                pls, c = _whole_players(im, temperature=temp, taken=taken, model=model)
+            except Exception as e:
+                log_event({'event': 'whole_error', 'attempt': tried, 'model': model,
+                           'error': '%s: %s' % (type(e).__name__, e)})
+                warnings.append('%s: %s' % (label, e))
+                continue
+            cost_add(c)
+            if not pls:
+                warnings.append(label + ': расклады не найдены')
+                continue
+            result = [{'position': p['position'], 'top': p['lines']['top'], 'mid': p['lines']['mid'],
+                       'bot': p['lines']['bot'], 'bbox': p['bbox']}
+                      for p in pls if p['lines']]
+            if len(result) != len(pls):
+                warnings.append(label + ': не у всех раскладов 13 карт')
+                continue
+            deck_limit = 2 if len(result) > 4 else 1
+            done, sc = clean_result(result, deck_limit, pls=pls, path='whole', stage=label)
+            if done:
+                done['cost'] = round(cost_box[0], 2)
+                return done
+            note(tried, label, 'проблем: %d' % sc)
+            if best is None or sc < best[0]:
+                best = (sc, result, 'whole', pls, deck_limit)
+            continue
+        # режим 'crops': bbox + кроп на каждого (pro-модель) — медленно, но точнее
+        result, c2, w2 = _recognize_crops(im, taken=taken, temperature=temp)
+        cost_add(c2)
+        warnings.extend(w2)
+        deck_limit = 2 if len(result) > 4 else 1
+        done, sc = clean_result(result, deck_limit, path='crops', stage=label)
+        if done:
+            done['cost'] = round(cost_box[0], 2)
+            return done
+        note(tried, label, 'проблем: %d' % sc)
+        if best is None or sc < best[0]:
+            best = (sc, result, 'crops', None, deck_limit)
+
+    # Лестница кончилась, положительного результата нет — отдаём лучшую попытку с предупреждением.
+    if best:
+        sc, result, path, pls, deck_limit = best
+        if not result:
+            warnings.append('расклады не найдены даже после эскалации — переснимите стол')
+        else:
+            warnings.append('эскалация не дала чистого результата (проблем: %d) — проверьте расклад вручную' % sc)
+        return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': path,
+                'tries': tried, 'escalated': True,
+                'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}
+    return {'ok': True, 'players': [], 'warnings': sorted(set(warnings)), 'path': 'crops',
+            'tries': tried, 'escalated': tried > 2,
+            'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)}
 
 
-def _recognize_crops(im, taken=None):
+def _recognize_crops(im, taken=None, temperature=0):
     """Старый путь: bbox всех раскладов (pro) + кроп на каждого + ретраи дублей."""
     W, H = im.size
     cost = 0.0
@@ -631,7 +769,8 @@ def _recognize_crops(im, taken=None):
     def read_one(job):
         pos, vals, box = job
         crop = im.crop(box)
-        ct, c2 = ask([{'type': 'text', 'text': P_CARDS + taken_hint(taken)}, img_block(crop, 1400)], model=MODEL_PRO)
+        ct, c2 = ask([{'type': 'text', 'text': P_CARDS + taken_hint(taken)}, img_block(crop, 1400)],
+                     model=MODEL_PRO, temperature=temperature)
         warn = None
         try:
             lines = cards_to_lines(parse_cards_xy(ct))
@@ -1377,6 +1516,17 @@ class Handler(BaseHTTPRequestHandler):
         return body, None
 
     def do_GET(self):
+        if self.path.startswith('/api/recognize/progress'):
+            dev, rcode, rerr = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(rcode, rerr)
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            jid = (q.get('job') or [''])[0][:64]
+            j = RECOG_JOBS.get(jid)
+            self._send(200, {'ok': True, 'job': j or {'done': False, 'unknown': True},
+                             'now': round(time.time(), 2)})
+            return
         if self.path.startswith('/api/health'):
             self._send(200, {'ok': True, 'service': 'ofc-recognizer', 'model': MODEL})
         elif self.path.startswith('/api/qr'):
@@ -1766,6 +1916,43 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(400, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
             return
+        if self.path.startswith('/api/recognize/again'):
+            dev, rcode, rerr = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(rcode, rerr)
+                return
+            body, e = self._json_body(64 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            who = dev.get('player')
+            if not isinstance(who, int) or isinstance(who, bool) or not (0 <= who < MAX_SEATS):
+                self._send(403, {'ok': False, 'error': 'гость — только просмотр'})
+                return
+            slot = body.get('slot') if isinstance(body, dict) else None
+            if slot is not None and (not isinstance(slot, int) or isinstance(slot, bool)
+                                     or not (0 <= slot < MAX_SEATS)):
+                self._send(400, {'ok': False, 'error': 'slot — 0..7 или null (последнее фото устройства)'})
+                return
+            tk = body.get('taken')
+            taken2 = parse_taken(','.join(tk)) if isinstance(tk, list) else None
+            job2 = str(body.get('job') or '')[:64]
+            def prog2(d):
+                _job_set(job2, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
+                         problems=d.get('problems'), seconds=d.get('seconds'), done=False)
+            try:
+                code, res = recognize_again_post(slot, taken2, progress=prog2 if job2 else None,
+                                                 dev_id=dev.get('id'))
+            except Exception as e:
+                log_event({'event': 'again_error', 'slot': slot, 'error': '%s: %s' % (type(e).__name__, e)})
+                self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
+                return
+            log_event({'event': 'recognize_again', 'slot': slot, 'by': who, 'code': code,
+                       'path': res.get('path'), 'tries': res.get('tries'),
+                       'warnings': res.get('warnings') or [], 'seconds': res.get('seconds'),
+                       'cost': res.get('cost')})
+            self._send(code, res)
+            return
         if not self.path.startswith('/api/recognize'):
             self._send(404, {'ok': False, 'error': 'not found'})
             return
@@ -1779,23 +1966,47 @@ class Handler(BaseHTTPRequestHandler):
             return
         raw = self.rfile.read(n)
         t0 = time.time()
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        job = (q.get('job') or [''])[0][:64]
         try:
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             taken = parse_taken((q.get('taken') or [''])[0])
-            res = recognize(raw, taken=taken)
+            if job:
+                _job_set(job, try_=0, max_=len(ESCALATION), stage='отправка фото', problems=None,
+                         seconds=0.0, done=False)
+
+            def prog(d):
+                _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
+                         problems=d.get('problems'), seconds=d.get('seconds'), done=False)
+
+            res = recognize(raw, taken=taken, progress=prog)
         except Exception as e:
             log_event({'event': 'error', 'ip': self.client_address[0], 'bytes': len(raw),
                        'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})
+            if job:
+                _job_set(job, done=True, error='%s: %s' % (type(e).__name__, e), seconds=round(time.time() - t0, 1))
             self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
             return
+        # Запоминаем фото: по месту (кто снимал) и по устройству — при дублях перечитаем
+        # его без новой съёмки.
+        slot = dev.get('player')
+        if res.get('ok'):
+            item = {'raw': raw, 'taken': list(taken or []), 'ts': time.time(),
+                    'slot': slot if isinstance(slot, int) and not isinstance(slot, bool) else None}
+            if item['slot'] is not None:
+                LAST_PHOTOS['p:%d' % item['slot']] = item
+            if dev.get('id'):
+                LAST_PHOTOS['d:%s' % dev['id']] = item
         log_event({'event': 'recognize', 'ip': self.client_address[0], 'bytes': len(raw),
-                   'path': res.get('path'),
+                   'path': res.get('path'), 'tries': res.get('tries'), 'escalated': res.get('escalated'),
                    'players': len(res.get('players') or []),
                    'positions': [p.get('position') for p in (res.get('players') or [])],
-                   'taken': len(parse_taken((urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('taken') or [''])[0])),
+                   'taken': len(taken),
                    'warnings': res.get('warnings') or [],
                    'seconds': res.get('seconds'), 'cost': res.get('cost'),
                    'wall': round(time.time() - t0, 1)})
+        if job:
+            _job_set(job, done=True, seconds=res.get('seconds'), path=res.get('path'),
+                     tries=res.get('tries'), stage='готово', problems=0)
         self._send(200, res)
 
     def log_message(self, fmt, *args):

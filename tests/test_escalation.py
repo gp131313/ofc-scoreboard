@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# Стенд эскалации распознавания (recognizer/server.py, ofc-v97):
+#   лестница whole -> whole(t) -> whole(MODEL_ALT) -> crops -> crops(t) до положительного результата,
+#   оповещение о ходе эскалации (progress), /api/recognize/progress, /api/recognize/again.
+# Внешние вызовы (ask/_verify_suits) замоканы — сеть не используется.
+# Запуск: python3 tests/test_escalation.py
+import hashlib, importlib.util, io, json, os, shutil, sys, tempfile, threading, time, urllib.request, urllib.error
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SDIR = tempfile.mkdtemp(prefix='ofc-escal-')
+os.environ['OFC_STATE_DIR'] = SDIR
+PORT = 8199
+BASE = 'http://127.0.0.1:%d' % PORT
+
+spec = importlib.util.spec_from_file_location('ofcserver', os.path.join(REPO, 'recognizer', 'server.py'))
+srv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(srv)
+
+from PIL import Image
+
+def jpeg(w=400, h=300):
+    b = io.BytesIO()
+    Image.new('RGB', (w, h), (120, 130, 140)).save(b, 'JPEG')
+    return b.getvalue()
+
+RANKS = '23456789TJQKA'; SUITS = 'shdc'
+DECK = [r + s for s in SUITS for r in RANKS]
+
+def ph(offset=0, bad_card=None):
+    """Расклад из 13 карт со сдвигом offset по колоде; bad_card — подменить последнюю карту."""
+    c = DECK[offset:offset + 13]
+    if bad_card:
+        c = c[:12] + [bad_card]
+    return {'position': 'bottom', 'top': c[:3], 'mid': c[3:8], 'bot': c[8:13], 'bbox': [10, 10, 900, 900]}
+
+def as_result(*players):
+    """Результат в формате recognize['players'] (плоские top/mid/bot)."""
+    return [{'position': p['position'], 'top': p['top'], 'mid': p['mid'], 'bot': p['bot'], 'bbox': p['bbox']}
+            for p in players]
+
+def whole_of(*players):
+    """Псевдо-результат _whole_players: список dict с lines."""
+    out = []
+    for p in players:
+        out.append({'position': p['position'], 'lines': {'top': p['top'], 'mid': p['mid'], 'bot': p['bot']},
+                    'cards': [(c, 1.0, 1.0) for c in p['top'] + p['mid'] + p['bot']], 'bbox': p['bbox']})
+    return out
+
+fails = []
+def check(name, cond, extra=''):
+    print(('PASS ' if cond else 'FAIL ') + name + ((' | ' + str(extra)) if extra and not cond else ''))
+    if not cond:
+        fails.append(name)
+
+# ── моки внешних вызовов ──
+srv._verify_suits = lambda im, pls, res, deck_limit, taken=None: (res, 0.0, [], [])
+srv.ask = lambda *a, **k: (_ for _ in ()).throw(AssertionError('ask не должен вызываться'))
+
+def run(whole_answers, crops_answer, taken=None):
+    """whole_answers — список ответов для ступеней whole по очереди (dict lines / None),
+    crops_answer — (result, cost, warnings)."""
+    calls = []
+    wa = list(whole_answers)
+
+    def fake_whole(im, temperature=0, taken=None, model=None):
+        calls.append(('whole', model, temperature))
+        a = wa.pop(0) if wa else None
+        if a is None:
+            return [], 0.01
+        return a, 0.01
+
+    def fake_crops(im, taken=None, temperature=0):
+        calls.append(('crops', srv.MODEL_PRO, temperature))
+        return crops_answer
+
+    orig_w, orig_c = srv._whole_players, srv._recognize_crops
+    srv._whole_players, srv._recognize_crops = fake_whole, fake_crops
+    prog = []
+    try:
+        res = srv.recognize(jpeg(), taken=taken, progress=prog.append)
+    finally:
+        srv._whole_players, srv._recognize_crops = orig_w, orig_c
+    return res, prog, calls
+
+# T1: первая ступень чистая -> сразу готово, без эскалации
+good = whole_of(ph(0))
+res, prog, calls = run([good], ([], 0.0, []))
+check('T1 чистая первая ступень: tries=1, escalated=False, path whole',
+      res.get('tries') == 1 and res.get('escalated') is False and res.get('path') == 'whole', res)
+check('T1b одна ступень, прогресс: 1 стадия', len(calls) == 1 and len(prog) >= 1, (calls, prog))
+
+# T2: дубль на первой ступени -> эскалация до 3-й (другая модель), там чисто
+bad = whole_of(ph(0), ph(0, bad_card=DECK[0]))     # дубль 2s в обеих руках? нет — одна рука с 2s
+dup1 = whole_of(ph(0), ph(13, bad_card=DECK[0]))   # вторая рука тоже с 2s -> дубль
+res, prog, calls = run([dup1, dup1, good], ([], 0.0, []))
+check('T2 дубль -> эскалация до другой модели: tries=3, escalated=True',
+      res.get('tries') == 3 and res.get('escalated') is True and res.get('path') == 'whole', res)
+check('T2b ступени: MODEL t0 -> MODEL t0.35 -> MODEL_ALT t0',
+      [c[1:] for c in calls] == [(srv.MODEL, 0.0), (srv.MODEL, 0.35), (srv.MODEL_ALT, 0.0)], calls)
+check('T2c прогресс сообщает о проблемах и о попытках',
+      any(p.get('problems') for p in prog) and prog[-1].get('try') == 3, prog)
+check('T2d в ответе нет проблем в руках', srv._problem_score(res['players'], 1, None) == 0, res['players'])
+
+# T3: все ступени с проблемами -> вернуть лучшее + предупреждение, tries=5
+res, prog, calls = run([dup1, dup1, dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, ['дубль']))
+check('T3 лестница исчерпана: tries=5, escalated=True',
+      res.get('tries') == 5 and res.get('escalated') is True, res)
+check('T3b в warnings есть предупреждение об эскалации',
+      any('эскалация не дала чистого результата' in w for w in (res.get('warnings') or [])), res.get('warnings'))
+check('T3c ступени: 3 whole + 2 crops', len(calls) == 5 and calls[-1][0] == 'crops' and calls[-1][2] == 0.4, calls)
+
+# T4: whole ничего не нашёл -> эскалация доходит до crops и там чистая рука
+res, prog, calls = run([None, None, None], (as_result(ph(0)), 0.5, []))
+check('T4 пустой whole -> crops чистая: tries=4, path crops',
+      res.get('tries') == 4 and res.get('path') == 'crops' and not srv._issues(res['players'], 1, None), res)
+check('T4b прогресс: 4 шага', prog[-1].get('try') == 4, prog)
+
+# T5: дубль в одной руке (2 одинаковые карты) — сразу проблема
+onehand_dup = {'position': 'bottom', 'top': ['2s', '2s', '3s'], 'mid': DECK[3:8], 'bot': DECK[8:13], 'bbox': [0, 0, 1, 1]}
+check('T5 дубль внутри руки даёт проблему', srv._problem_score([onehand_dup], 1, None) == 1)
+check('T5b дубль с taken даёт проблему', srv._problem_score([ph(0)], 1, [DECK[0]]) == 1)
+check('T5c чистая рука — 0 проблем', srv._problem_score([ph(0)], 1, []) == 0)
+short = dict(ph(0)); short['bot'] = short['bot'][:4]
+check('T5d неполный расклад — проблема', srv._problem_score([short], 1, None) >= 13)
+
+# T6: дедлайн по времени — после первой ступени эскалация не продолжается
+srv.ESC_DEADLINE = 0
+res, prog, calls = run([dup1, dup1, dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, []))
+check('T0 дедлайн: 1 ступень и остановка по времени',
+      len(calls) == 1 and any('остановлена по времени' in w for w in (res.get('warnings') or [])), (calls, res))
+srv.ESC_DEADLINE = 120
+
+# ── HTTP: /api/recognize/progress, /api/recognize/again ──
+th = lambda t: hashlib.sha256(t.encode()).hexdigest()
+devs = {'devices': [
+    {'id': 'd0', 'th': th('tok0'), 'player': 0, 'label': 'p0', 'status': 'active', 'created': 1, 'last': 1},
+    {'id': 'd1', 'th': th('tok1'), 'player': 1, 'label': 'p1', 'status': 'active', 'created': 1, 'last': 1},
+    {'id': 'd9', 'th': th('tok9'), 'player': None, 'label': 'guest', 'status': 'active', 'created': 1, 'last': 1},
+], 'invites': [], 'pin_sha': hashlib.sha256(b'ofc-pin:123456').hexdigest()}
+json.dump(devs, open(os.path.join(SDIR, 'ofc-devices.json'), 'w'))
+
+srv.recognize = lambda raw, taken=None, progress=None: {'ok': True, 'players': [ph(0)], 'warnings': [],
+                                                        'path': 'whole', 'tries': 2, 'escalated': False,
+                                                        'seconds': 0.1, 'cost': 0.2}
+httpd = srv.ThreadingHTTPServer(('127.0.0.1', PORT), srv.Handler)
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+def req(method, path, tok=None, body=None, raw=None):
+    h = {}
+    if tok:
+        h['Cookie'] = 'ofc_sess=' + tok
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    if raw is not None:
+        h['Content-Type'] = 'image/jpeg'
+    elif body is not None:
+        h['Content-Type'] = 'application/json'
+    r = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+st, d = req('POST', '/api/recognize?taken=', 'tok1', raw=jpeg())
+check('T6 recognize с job-less: 200 и tries в ответе', st == 200 and d.get('tries') == 2, (st, d))
+check('T6b фото запомнено (место и устройство)', 'p:1' in srv.LAST_PHOTOS and 'd:d1' in srv.LAST_PHOTOS, list(srv.LAST_PHOTOS))
+
+st, d = req('GET', '/api/recognize/progress?job=nope', 'tok1')
+check('T7 progress неизвестного job -> 200 unknown', st == 200 and d['job'].get('unknown') is True, (st, d))
+
+st, d = req('GET', '/api/recognize/progress?job=nope', None)
+check('T7b progress без токена -> 401', st == 401, (st, d))
+
+st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 1, 'taken': []})
+check('T8 again по сохранённому фото -> 200, slot=1', st == 200 and d.get('slot') == 1, (st, d))
+check('T8b в логе recognize_again есть запись', any(json.loads(l).get('event') == 'recognize_again'
+                                                   for l in open(os.path.join(SDIR, 'ofc-recognize.log'))))
+
+st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 6})
+check('T9 again без сохранённого фото -> 409', st == 409, (st, d))
+
+st, d = req('POST', '/api/recognize/again', 'tok9', {'slot': 1})
+check('T10 гость again -> 403', st == 403, (st, d))
+
+st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': 99})
+check('T11 плохой slot -> 400', st == 400, (st, d))
+
+st, d = req('POST', '/api/recognize/again', 'tok1', {'slot': None})
+check('T12 again по последнему фото устройства (slot=null) -> 200', st == 200 and d.get('by_dev') is True, (st, d))
+
+httpd.shutdown()
+shutil.rmtree(SDIR, ignore_errors=True)
+print('── ИТОГО: %d провалов' % len(fails))
+for f in fails:
+    print('  FAIL:', f)
+sys.exit(1 if fails else 0)

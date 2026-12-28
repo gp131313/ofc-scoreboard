@@ -717,7 +717,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v96';
+const APP_VERSION = 'ofc-v97';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1871,6 +1871,146 @@ function finishEdit(){
 }
 /* всплывающее окно, если в раскладах появились дубли карт (один раз на набор дублей) */
 let lastDupeWarn = '';
+/* ── Эскалация при дублях ─────────────────────────────────────────────
+   Дубли в колоде = фото прочитано неверно. Сервер хранит последние фото
+   (по месту и по устройству), поэтому просим его перечитать проблемное фото
+   с эскалацией (другая модель / кропы / повторы), пока дубли не уйдут.
+   Пока идёт — показываем строку прогресса и время. */
+let escBusy = false;
+
+function takenForSlot(slot){
+  const li = deckLimit();
+  const cnt = new Map();
+  (state.cur.hands || []).forEach((h, i) => {
+    if (i === slot || !h) return;
+    ['top', 'mid', 'bot'].forEach(ln => (h[ln] || []).forEach(c => cnt.set(c, (cnt.get(c) || 0) + 1)));
+  });
+  const list = [];
+  cnt.forEach((n, c) => { if (n >= li) list.push(c); });
+  return list;
+}
+
+function applyRecognizedHand(slot, pl){
+  const h = state.cur.hands[slot];
+  if (!h || !pl) return false;
+  const ny = { top: (pl.top || []).slice(), mid: (pl.mid || []).slice(), bot: (pl.bot || []).slice() };
+  if (JSON.stringify([h.top || [], h.mid || [], h.bot || []]) === JSON.stringify([ny.top, ny.mid, ny.bot])) return false;
+  h.top = ny.top; h.mid = ny.mid; h.bot = ny.bot;
+  state.cur.active = slot;
+  handsChanged();
+  save();
+  renderDeal();
+  return true;
+}
+
+/* одно перечитывание фото на сервере: opts = {slot (число|null), taken, place, box} */
+async function reescalate(opts){
+  const job = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const t0 = Date.now();
+  const paint = (p) => {
+    const el = $(opts.box || 'esc-msg');
+    if (!el) return;
+    const sec = Math.max(Number(p && p.seconds) || 0, Math.round((Date.now() - t0) / 1000));
+    const tr = (p && p.try) || 0, mx = (p && p.max) || 5;
+    el.innerHTML = '<span class="badge warn">эскалация</span> перечитываю фото' +
+      (opts.place ? ' — ' + escapeHtml(opts.place) : '') +
+      (tr > 1 ? ': попытка ' + tr + ' из ' + mx + (p.stage ? ' — ' + escapeHtml(p.stage) : '') : '') +
+      ' · уже ' + sec + ' с';
+  };
+  paint({});
+  const timer = setInterval(async () => {
+    try {
+      const r = await fetch('/api/recognize/progress?job=' + encodeURIComponent(job));
+      if (r.ok) paint((await r.json()).job || {});
+    } catch (e) {}
+  }, 1200);
+  try {
+    const r = await fetch('/api/recognize/again', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot: opts.slot, taken: opts.taken || [], job: job })
+    });
+    const d = await r.json();
+    return { ok: r.ok && d.ok, d: d, err: d && d.error };
+  } catch (e) {
+    return { ok: false, err: String(e) };
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/* дубли в уже выложенных руках (окно «Дубли карт»): перечитываем фото владельцев дубля */
+let dupeEscBusy = false, dupeEscKey = '';
+async function escalateDupeSlots(du){
+  if (dupeEscBusy || escBusy) return;
+  const key = dupeText(du);
+  if (dupeEscKey === key) return;
+  dupeEscKey = key;
+  const slots = [];
+  du.forEach(d => (d.owners || []).forEach(i => { if (slots.indexOf(i) < 0) slots.push(i); }));
+  if (!slots.length) return;
+  const myIdx = (who && who.type === 'player') ? who.idx : -1;
+  slots.sort((a, b) => (a === myIdx ? 1 : 0) - (b === myIdx ? 1 : 0));
+  dupeEscBusy = true; escBusy = true;
+  try {
+    for (const slot of slots){
+      if (!dupeList(state.cur.hands).length) break;
+      if (!state.cur.hands[slot]) continue;
+      const nm = state.names[slot] || ('Игрок ' + (slot + 1));
+      const r = await reescalate({ slot: slot, taken: takenForSlot(slot), place: nm, box: 'esc-msg' });
+      if (!r.ok){
+        const el = $('esc-msg');
+        if (el) el.innerHTML = '<span class="muted">фото ' + escapeHtml(nm) + ' перечитать не удалось' +
+          (r.err ? ': ' + escapeHtml(r.err) : '') + ' — поправьте карту вручную</span>';
+        continue;
+      }
+      const pl = (r.d.players || [])[0];
+      if (pl) applyRecognizedHand(slot, pl);
+    }
+  } finally {
+    dupeEscBusy = false; escBusy = false;
+  }
+  if (!dupeList(state.cur.hands).length){
+    closeModal();
+    toast('Дубли ушли: фото перечитано заново (эскалация распознавания).');
+  } else {
+    const el = $('esc-msg');
+    if (el) el.innerHTML = '<span class="muted">дубли остались: ' + escapeHtml(dupeText(dupeList(state.cur.hands))) +
+      ' — поправьте карту вручную</span>';
+  }
+}
+
+/* дубли в окне распознавания: перечитываем только что снятое фото этого устройства */
+let rcEscBusy = false, rcEscKey = '', rcEscCount = 0;
+async function escalatePhotoDupes(du){
+  if (rcEscBusy || escBusy || rcEscCount >= 3) return;
+  const key = dupeText(du);
+  if (rcEscKey === key) return;
+  rcEscKey = key; rcEscCount++;
+  rcEscBusy = true; escBusy = true;
+  const box = $('recog-dupes');
+  if (box) box.innerHTML = '<div class="muted" id="esc-msg" style="margin-bottom:8px"></div>';
+  const taken = takenForSlot((who && who.type === 'player') ? who.idx : -1);
+  const r = await reescalate({ slot: null, taken: taken, place: '', box: 'esc-msg' });
+  rcEscBusy = false; escBusy = false;
+  if (!r.ok){
+    if (box) box.innerHTML = '<div class="err" style="margin-bottom:8px"><b>Ошибка распознавания — дубли в колоде:</b> ' +
+      escapeHtml(dupeText(du)) + '. Перечитать фото не удалось' + (r.err ? ': ' + escapeHtml(r.err) : '') +
+      ' — поправьте карту вручную или переснимите расклад.</div>';
+    return;
+  }
+  if (r.d.players && r.d.players.length){
+    rcSel = null;
+    rcPlayers = JSON.parse(JSON.stringify(r.d.players));
+    showRecognized(r.d);
+    if (!dupeList(rcPlayersAsHands()).length) toast('Дубли ушли: фото перечитано заново (эскалация распознавания).');
+  }
+}
+function rcPlayersAsHands(){
+  const out = [];
+  (rcPlayers || []).forEach(p => out.push({ top: p.top || [], mid: p.mid || [], bot: p.bot || [] }));
+  return out;
+}
+
 function dupeWarn(){
   const du = dupeList(state.cur.hands);
   const key = du.length ? dupeText(du) : '';
@@ -1882,9 +2022,11 @@ function dupeWarn(){
   openModal('<h2>⚠️ Дубли карт</h2>' +
     '<p>В раскладах повторяются карты: <b>' + escapeHtml(key) + '</b>.</p>' +
     '<p class="muted">При этой колоде так быть не может — проверьте, какая карта распознана или введена неверно.</p>' +
+    '<div id="esc-msg" class="muted" style="margin:8px 0"></div>' +
     '<div class="footer-bar"><button class="btn primary" id="btn-dupe-ok">Понятно</button></div>');
   const b = $('btn-dupe-ok');
   if (b) b.onclick = () => closeModal();
+  escalateDupeSlots(du);
 }
 function updateConfirmHint(){
   const box = $('confirm-hint');
@@ -3500,8 +3642,9 @@ function showRecognized(d){
     const box = $('recog-dupes');
     if (box) box.innerHTML = du.length
       ? '<div class="err" style="margin-bottom:8px"><b>Ошибка распознавания — дубли в колоде:</b> ' + escapeHtml(dupeText(du)) +
-        '. При одной колоде (52 карты) карта не может повторяться: нажмите на неверную карту прямо здесь и выберите правильную, или переснимите расклад.'
+        '. При одной колоде (52 карты) карта не может повторяться: нажмите на неверную карту прямо здесь и выберите правильную, или переснимите расклад.</div>'
       : '';
+    if (du.length) escalatePhotoDupes(du);
     return du;
   };
   document.querySelectorAll('#modal select.recog-sel').forEach(s => { s.onchange = () => recogDupes(); });
@@ -3573,8 +3716,35 @@ function showRecognized(d){
 
 let lastRecognitionPhoto = null;
 
+/* Ход распознавания: пока идёт эскалация, показываем пользователю, какая попытка,
+   что она читает и сколько уже секунд — распознавание становится дольше обычного. */
+function renderRecogProgress(p, t0){
+  const esc = $('recog-esc');
+  if (!esc) return;
+  const sec = Math.max(Number(p && p.seconds) || 0, Math.round((Date.now() - t0) / 1000));
+  const tr = (p && p.try) || 0, mx = (p && p.max) || 5;
+  if (tr > 1){
+    esc.innerHTML = '<span class="badge warn">эскалация</span> попытка ' + tr + ' из ' + mx +
+      (p.stage ? ' — ' + escapeHtml(p.stage) : '') +
+      (p.problems ? ' (' + escapeHtml(p.problems) + ')' : '') +
+      ' · уже ' + sec + ' с, идёт дольше обычного';
+  } else if (tr === 1){
+    esc.textContent = 'попытка 1 из ' + mx + (p.stage ? ' — ' + p.stage : '') + ' · уже ' + sec + ' с';
+  } else {
+    esc.textContent = 'уже ' + sec + ' с';
+  }
+}
+
 async function runRecognition(photo){
-  openModal('<h2>Распознаю расклады…</h2><p class="muted">Фото отправлено, модель читает карты. Обычно 5–10 секунд — не закрывайте окно.</p><div class="spinner"></div>');
+  const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  openModal('<h2>Распознаю расклады…</h2><p class="muted" id="recog-msg">Фото отправлено, модель читает карты. Обычно 5–10 секунд — не закрывайте окно.</p><div id="recog-esc" class="muted" style="margin:8px 0"></div><div class="spinner"></div>');
+  const t0 = Date.now();
+  const timer = setInterval(async () => {
+    try {
+      const r = await fetch('/api/recognize/progress?job=' + encodeURIComponent(job));
+      if (r.ok) renderRecogProgress((await r.json()).job || {}, t0);
+    } catch (e) {}
+  }, 1200);
   try {
     // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
     // повтор такой карты в своём раскладе — ошибка чтения. Передаём их модели,
@@ -3589,9 +3759,9 @@ async function runRecognition(photo){
       });
       const list = [];
       cnt.forEach((n, c) => { if (n >= li) list.push(c); });
-      if (list.length) takenQ = '?taken=' + encodeURIComponent(list.join(','));
+      if (list.length) takenQ = '&taken=' + encodeURIComponent(list.join(','));
     }
-    const res = await fetch('/api/recognize' + takenQ, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
+    const res = await fetch('/api/recognize?job=' + encodeURIComponent(job) + takenQ, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: photo });
     const d = await res.json();
     if (!d.ok) throw new Error(d.error || 'ошибка распознавания');
     rcSel = null;
@@ -3601,6 +3771,8 @@ async function runRecognition(photo){
     openModal('<h2>Не получилось распознать</h2><div class="err">' + escapeHtml(err.message || String(err)) +
       '</div><p class="muted">Проверьте, что планшет в домашней сети и сервис распознавания запущен (фото обрабатывается на CT 108).</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
+  } finally {
+    clearInterval(timer);
   }
 }
 
