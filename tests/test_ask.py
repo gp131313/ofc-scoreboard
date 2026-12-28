@@ -44,22 +44,22 @@ def fake_urlopen(bodies, reply):
 
 srv.api_key = lambda: 'test-key'          # ключ в тесте не нужен
 
-# A: haiku -> в теле reasoning.enabled = false; ответ читается
+# A: haiku (вторая ступень) -> в теле reasoning.enabled = false; ответ читается
 bodies = []
 srv.urllib.request.urlopen = fake_urlopen(bodies, {
     'choices': [{'message': {'content': '{"players": []}'}, 'finish_reason': 'stop'}],
     'usage': {'cost': 0.03, 'completion_tokens': 20}})
-txt, cost = srv.ask([{'type': 'text', 'text': 'x'}], model=srv.MODEL)
+txt, cost = srv.ask([{'type': 'text', 'text': 'x'}], model=srv.MODEL_ALT)
 check('A1 haiku: reasoning.enabled=false в запросе',
       bodies and bodies[0].get('reasoning') == {'enabled': False}, bodies)
 check('A2 ответ и стоимость вернулись', txt == '{"players": []}' and cost == 0.03, (txt, cost))
 
-# B: gemini -> параметра reasoning нет
+# B: gemini (первая ступень) -> параметра reasoning нет
 bodies = []
 srv.urllib.request.urlopen = fake_urlopen(bodies, {
     'choices': [{'message': {'content': '{"players": []}'}, 'finish_reason': 'stop'}],
     'usage': {'cost': 0.2}})
-srv.ask([{'type': 'text', 'text': 'x'}], model=srv.MODEL_ALT)
+srv.ask([{'type': 'text', 'text': 'x'}], model=srv.MODEL)
 check('B1 gemini: reasoning не передаётся', 'reasoning' not in bodies[0], bodies)
 bodies = []
 srv.urllib.request.urlopen = fake_urlopen(bodies, {
@@ -100,8 +100,8 @@ srv.urllib.request.urlopen = fake_urlopen(bodies, {
 txt, _ = srv.ask([{'type': 'text', 'text': 'x'}], model=srv.MODEL)
 check('E1 reasoning_content fallback', txt == '{"players": []}', txt)
 
-# F: маршруты по моделям не задеты: MODEL в REASONING_OFF, остальные нет
-check('F1 REASONING_OFF только для haiku', set(srv.REASONING_OFF) == {srv.MODEL}, srv.REASONING_OFF)
+# F: маршруты по моделям не задеты: haiku (MODEL_ALT) в REASONING_OFF, остальные нет
+check('F1 REASONING_OFF только для haiku', set(srv.REASONING_OFF) == {srv.MODEL_ALT}, srv.REASONING_OFF)
 
 print('── ИТОГО: %d провалов' % fails)
 sys.exit(1 if fails else 0)

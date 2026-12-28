@@ -285,9 +285,28 @@ h2{font-size:15px; margin:0 0 8px;}
 svg.chart{width:100%; height:auto; display:block;}
 .footer-bar{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
 .footer-bar .btn{flex:1 1 auto;}
-.recog-bar{height:10px; border-radius:6px; background:#1f2836; overflow:hidden; margin:10px 0 6px}
-.recog-bar i{display:block; height:100%; width:0%; background:var(--accent); border-radius:6px; transition:width .6s linear}
-.recog-bar.warn i{background:#ffa94d}
+.recog-bar{position:relative; height:22px; border-radius:11px; background:#1b2330; box-shadow:inset 0 0 0 1px rgba(120,170,255,.28); overflow:hidden; margin:12px 0 6px}
+.recog-bar i{display:block; height:100%; width:0%; border-radius:11px; background:linear-gradient(90deg,#4dabf7,#63e6be); transition:width .55s linear; box-shadow:0 0 10px rgba(77,171,247,.55)}
+.recog-bar.warn i{background:linear-gradient(90deg,#ffa94d,#ffd43b); box-shadow:0 0 10px rgba(255,169,77,.55)}
+.recog-bar.pulse i{animation:recogPulse 1.3s ease-in-out infinite}
+@keyframes recogPulse{50%{opacity:.68;}}
+.recog-pct{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.65); letter-spacing:.3px; pointer-events:none}
+.recog-now{font-size:14px; font-weight:700; margin:2px 0 3px}
+.recog-sub{font-size:12px; color:var(--dim); margin-bottom:4px}
+.recog-steps{list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:3px}
+.recog-steps li{display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:8px; font-size:12.5px; color:#8f9bb0; background:rgba(255,255,255,.025)}
+.recog-steps li .ico{flex:0 0 20px; width:20px; text-align:center; font-weight:800}
+.recog-steps li .lbl{flex:1 1 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.recog-steps li .mdl{flex:0 0 auto; font-size:11.5px; color:#7f8ea6; white-space:nowrap}
+.recog-steps li.cur{background:rgba(77,171,247,.16); color:#eaf2ff; box-shadow:inset 0 0 0 1px rgba(77,171,247,.45)}
+.recog-steps li.cur .mdl{color:#9ecbff; font-weight:700}
+.recog-steps li.done{color:#63e6be}
+.recog-steps li.done .ico{color:#63e6be}
+@media (max-width:520px){
+  .recog-steps li{flex-wrap:wrap; row-gap:1px}
+  .recog-steps li .lbl{white-space:normal; flex:1 1 calc(100% - 28px); line-height:1.15}
+  .recog-steps li .mdl{flex:0 0 100%; padding-left:28px}
+}
 .spinner{width:34px; height:34px; border-radius:50%; border:4px solid #2c3748; border-top-color:var(--accent);
   animation:spin 1s linear infinite; margin:14px auto;}
 @keyframes spin{to{transform:rotate(360deg);}}
@@ -707,19 +726,19 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
-        <li><b>Claude Haiku 5.5</b> — всё фото целиком, ~8 с, ~0.04 ₽.</li>
-        <li><b>Claude Haiku 5.5</b> — второй кадр серии (если он есть), иначе повтор по тому же фото.</li>
-        <li><b>Gemini 3.6 Flash</b> — другая модель, другое семейство: ошибается иначе, ~4 с.</li>
+        <li><b>Gemini Flash latest</b> — всё фото целиком, ~4–8 с, ~0.2 ₽.</li>
+        <li><b>Gemini Flash latest</b> — второй кадр серии (если он есть), иначе повтор по тому же фото.</li>
+        <li><b>Claude Haiku 5.5</b> — другая модель, другое семейство: ошибается иначе, дешёвая (~0.04 ₽).</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — то же по второму кадру серии.</li>
       </ol>
-      <p>Лестница останавливается на первой чистой попытке. Следующая ступень включается, только если нашлось: дубль карты (одна колода — 52 карты), не все 13 карт или нераспознанная карта «??». Поэтому обычное чтение не платит за надёжность — она оплачивается только по факту проблемы.</p>
+      <p>Лестница останавливается на первой чистой попытке. Следующая ступень включается, только если нашлось: дубль карты (одна колода — 52 карты), не все 13 карт или нераспознанная карта «??». Поэтому обычное чтение не платит за надёжность — она оплачивается только по факту проблемы. В окне распознавания идут точный шаг, его модель, процент выполнения шага и весь список ожидаемых шагов.</p>
 
       <h3>Проверка мастей</h3>
-      <p>После успешного чтения масти перепроверяются вторым проходом: сетка увеличенных кропов карт, модель Gemini 3.6 Flash, сверка с первым чтением. Если два чтения расходятся — решает цвет пикселей карты, а при неоднозначности — точечный переспрос по одной карте.</p>
+      <p>После успешного чтения масти перепроверяются вторым проходом: всё фото целиком ещё раз, модель Gemini 3.1 Flash Lite, сверка с первым чтением. Если два чтения расходятся — решает цвет пикселей карты, а при неоднозначности — точечный переспрос по одной карте.</p>
 
       <h3>Время и деньги</h3>
-      <p>Обычное чтение — 8–10 секунд. Эскалация дольше (до минуты-полутора, пока идёт — в окне видно ступень, модель и прогресс). Первый проход ~0.04 ₽; полная эскалация до pro — порядка рубля-двух.</p>
+      <p>Обычное чтение — 6–12 секунд (вместе с проверкой мастей). Эскалация дольше (до минуты-полутора, пока идёт — в окне видно шаг, модель, прогресс и список шагов). Первый проход ~0.2 ₽; эскалация до pro — порядка рубля-двух.</p>
 
       <h3>Версия</h3>
       <p id="about-ver" class="muted" style="margin-bottom:0"></p>
@@ -751,7 +770,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v102';
+const APP_VERSION = 'ofc-v105';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1946,11 +1965,19 @@ async function reescalate(opts){
     const el = $(opts.box || 'esc-msg');
     if (!el) return;
     const sec = Math.max(Number(p && p.seconds) || 0, Math.round((Date.now() - t0) / 1000));
-    const tr = (p && p.try) || 0, mx = (p && p.max) || 5;
-    el.innerHTML = '<span class="badge warn">эскалация</span> перечитываю фото' +
-      (opts.place ? ' — ' + escapeHtml(opts.place) : '') +
-      (tr > 1 ? ': попытка ' + tr + ' из ' + mx + (p.stage ? ' — ' + escapeHtml(p.stage) : '') : '') +
-      ' · уже ' + sec + ' с';
+    const tr = Number(p && p.try) || 0, mx = (p && p.max) || 5;
+    const est = Number(p && p.step_est) || 9;
+    const w = Math.round(Math.min(1, (Number(p && p.step_seconds) || 0) / est) * 100);
+    el.innerHTML = '<div class="recog-now"><span class="badge warn">эскалация</span> ' +
+        (opts.place ? escapeHtml(opts.place) + ' — ' : '') +
+        (tr < 1 ? 'перечитываю фото…' : 'шаг ' + tr + ' из ' + mx +
+          (p.stage ? ' — ' + escapeHtml(p.stage) : '') +
+          (p.model ? ' · <b>' + escapeHtml(p.model) + '</b>' : '')) + '</div>' +
+      '<div class="recog-sub">всего ' + sec + ' с' +
+        (p && p.problems ? ' · ' + escapeHtml(p.problems) : '') + '</div>' +
+      '<div class="recog-bar' + (tr > 1 ? ' warn' : '') + '"><i style="width:' + w + '%"></i>' +
+        '<span class="recog-pct">' + w + '%</span></div>' +
+      (p && p.steps ? '<ol class="recog-steps">' + recogStepsHtml(p.steps, tr) + '</ol>' : '');
   };
   paint({});
   try {
@@ -3748,31 +3775,54 @@ function showRecognized(d){
 let lastRecognitionPhoto = null;
 let lastRecognitionAlt = null;   // второй кадр серии: уйдёт на сервер заранее, читается при эскалации
 
-/* Ход распознавания: пока идёт эскалация, показываем пользователю, какая попытка,
-   что она читает и сколько уже секунд — распознавание становится дольше обычного. */
+/* Список ожидаемых шагов распознавания: номер, этап и модель (данные с сервера, p.steps).
+   Пройденные — ✓, текущий — ▶ (подсвечен), ожидающие — номер серым. */
+function recogStepsHtml(steps, cur){
+  if (!steps || !steps.length) return '';
+  let h = '';
+  steps.forEach((s, i) => {
+    const no = Number(s.no) || (i + 1);
+    const isDone = cur && no < cur, isCur = cur && no === cur;
+    h += '<li class="' + (isDone ? 'done' : (isCur ? 'cur' : '')) + '">' +
+      '<span class="ico">' + (isDone ? '✓' : (isCur ? '▶' : String(no))) + '</span>' +
+      '<span class="lbl">' + escapeHtml(s.label || '') + '</span>' +
+      '<span class="mdl">' + escapeHtml(s.model || '') + '</span></li>';
+  });
+  return h;
+}
+
+/* Ход распознавания: крупная полоса с процентом, текущий шаг с именем модели и
+   полный список ожидаемых шагов (кто сейчас читает, что будет дальше). */
 function renderRecogProgress(p, t0){
-  const esc = $('recog-esc'), bar = $('recog-bar'), fill = $('recog-fill'), msg = $('recog-msg');
-  if (!esc) return;
-  const tr = (p && p.try) || 1, mx = (p && p.max) || 5;
+  const esc = $('recog-esc'), bar = $('recog-bar'), fill = $('recog-fill'), msg = $('recog-msg'),
+        pct = $('recog-pct'), stepsEl = $('recog-steps');
+  if (!bar || !fill) return;
+  const tr = Number(p && p.try) || 0;
+  const mx = Number(p && p.max) || 5;
   const est = Number(p && p.step_est) || 9;
-  const stepSec = Number(p && p.step_seconds) || (tr <= 1 ? Math.round((Date.now() - t0) / 1000) : 0);
+  const stepSec = Number(p && p.step_seconds) || (tr <= 1 ? (Date.now() - t0) / 1000 : 0);
   const sec = Math.max(Number(p && p.seconds) || 0, Math.round((Date.now() - t0) / 1000));
-  const model = (p && p.model) || 'Claude Haiku 5.5';
-  // полоса — ожидание текущей ступени: доходит до 100% за оценку ступени
-  if (fill) fill.style.width = Math.round(Math.min(1, stepSec / est) * 100) + '%';
-  if (bar) bar.classList.toggle('warn', tr > 1);
+  const model = (p && p.model) || '';
+  const stage = (p && p.stage) || '';
+  const k = Math.min(1, stepSec / est), w = Math.round(k * 100);
+  fill.style.width = w + '%';
+  if (pct) pct.textContent = w + '%';
+  bar.classList.toggle('warn', tr > 1);
+  bar.classList.toggle('pulse', tr > 0 && k < 1);
   if (msg){
-    msg.innerHTML = tr > 1
-      ? 'Первый проход не дал чистого расклада — <b>эскалация</b>: ступень ' + tr + ' из ' + mx + ', модель <b>' + escapeHtml(model) + '</b>. Это дольше обычного.'
-      : 'Читает <b>' + escapeHtml(model) + '</b> (~' + est + ' с). Если найдём дубль или не все 13 карт — перечитаем вторым кадром и другой моделью.';
+    msg.innerHTML = tr < 1
+      ? 'Подготовка: фото уходит на сервер распознавания…'
+      : 'Шаг ' + tr + ' из ' + mx + (stage ? ' — ' + escapeHtml(stage) : '') +
+        (model ? ' · <b>' + escapeHtml(model) + '</b>' : '') + ' (~' + est + ' с)';
   }
-  if (tr > 1){
-    esc.innerHTML = '<span class="badge warn">попытка ' + tr + ' из ' + mx + '</span> ' +
-      (p.stage ? escapeHtml(p.stage) : '') +
-      (p.problems ? ' (' + escapeHtml(p.problems) + ')' : '') +
-      ' · всего ' + sec + ' с';
-  } else {
-    esc.textContent = 'ступень ' + tr + ' из ' + mx + (p.stage ? ' — ' + p.stage : '') + ' · ' + sec + ' с';
+  if (esc){
+    esc.textContent = (tr > 1 ? 'Эскалация: первый проход не дал чистого расклада'
+        + (p && p.problems ? ' (' + p.problems + ')' : '') + ' · ' : '') +
+      'всего ' + sec + ' с' + (p && p.verify ? ' · масти сверяет ' + p.verify : '');
+  }
+  if (stepsEl && p && p.steps){
+    const html = recogStepsHtml(p.steps, tr);
+    if (stepsEl.dataset.sig !== html){ stepsEl.innerHTML = html; stepsEl.dataset.sig = html; }
   }
 }
 
@@ -3802,9 +3852,10 @@ async function waitJob(job, t0, onProgress, timeoutMs){
 async function runRecognition(photo, altPhoto){
   const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   openModal('<h2>Распознаю расклады…</h2>' +
-    '<p class="muted" id="recog-msg" style="margin-top:0">Читает <b>Claude Haiku 5.5</b> (~3 секунды). Если найдём дубль или не все 13 карт — перечитаем вторым кадром и другой моделью.</p>' +
-    '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i></div>' +
-    '<div id="recog-esc" class="muted" style="margin:6px 0"></div>');
+    '<div id="recog-msg" class="recog-now">Подготовка: фото уходит на сервер распознавания…</div>' +
+    '<div id="recog-esc" class="recog-sub"></div>' +
+    '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i><span class="recog-pct" id="recog-pct">0%</span></div>' +
+    '<ol class="recog-steps" id="recog-steps"></ol>');
   const t0 = Date.now();
   try {
     // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
@@ -4397,7 +4448,7 @@ function switchView(v){
   $('view-stats').classList.toggle('hidden', v !== 'stats');
   $('view-rules').classList.toggle('hidden', v !== 'rules');
   $('view-about').classList.toggle('hidden', v !== 'about');
-  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Claude Haiku 5.5 → Gemini 3.6 Flash → Gemini 3.1 Pro';
+  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Gemini Flash latest → Claude Haiku 5.5 → Gemini 3.1 Pro';
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();

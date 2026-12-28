@@ -35,11 +35,11 @@ from PIL import Image
 ENV_PATH = os.environ.get('OFC_ENV_FILE') or os.path.expanduser('~/.hermes/.env')
 KEY_NAME = os.environ.get('OFC_KEY_NAME') or 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
-MODEL = 'anthropic/claude-haiku-5.5'              # первая: дешёвая (~0.04 ₽/фото), ~8 с; точность как у flash (обкатка 28.12)
-MODEL_ALT = 'google/gemini-3.6-flash'             # ступень эскалации «другая модель», ~4 с, ~0.2 ₽/фото
-MODEL_VERIFY = 'google/gemini-3.1-flash-lite'     # проверка мастей: второе чтение всего фото, другая семья (~2 с, ~0.07 ₽)
+MODEL = '~google/gemini-flash-latest'             # первая: Gemini Flash latest (сейчас 3.8 Flash); статистика серии: haiku ошибается заметно чаще
+MODEL_ALT = 'anthropic/claude-haiku-5.5'          # ступень «другая семья»: дешёвая (~0.04 ₽/фото), ~2-8 с (мышление выключено)
+MODEL_VERIFY = 'google/gemini-3.1-flash-lite'     # проверка мастей: второе чтение всего фото (~2 с, ~0.07 ₽)
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
-MODEL_TITLES = {MODEL: 'Claude Haiku 5.5', MODEL_ALT: 'Gemini 3.6 Flash',
+MODEL_TITLES = {MODEL: 'Gemini Flash latest', MODEL_ALT: 'Claude Haiku 5.5',
                 MODEL_VERIFY: 'Gemini 3.1 Flash Lite', MODEL_PRO: 'Gemini 3.1 Pro (кропы)'}
 # У haiku-5.5 «мышление» включено по умолчанию (adaptive thinking) и при max_tokens съедает
 # весь ответ: completion 3000-8000 токенов рассуждений, content пустой -> «в ответе модели
@@ -48,7 +48,7 @@ MODEL_TITLES = {MODEL: 'Claude Haiku 5.5', MODEL_ALT: 'Gemini 3.6 Flash',
 # jpeg q40, уменьшение), 2.4 с и 0.033 ₽ против 8-42 с и 0.08-0.20 ₽.
 # У gemini рассуждения скрытые (в usage это completion_tokens, не reasoning_tokens) и
 # параметр reasoning их не выключает — для gemini его не шлём (с ним ответы портятся).
-REASONING_OFF = {MODEL: {'enabled': False}}
+REASONING_OFF = {MODEL_ALT: {'enabled': False}}
 # Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
 # пробуем следующую ступень — до положительного результата или конца лестницы.
 # Ступени: (режим, модель, temperature, подпись, второй_кадр).
@@ -70,6 +70,13 @@ def _escalation_ladder(has_alt):
         ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
         ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False, 25),
     ]
+
+
+def _ladder_steps(ladder):
+    """Список ожидаемых шагов для клиента: номер, этап и человекочитаемое имя модели."""
+    return [{'no': i + 1, 'label': label, 'model': MODEL_TITLES.get(model, model),
+             'est': est, 'alt': use_alt}
+            for i, (mode, model, temp, label, use_alt, est) in enumerate(ladder)]
 
 
 # Второй кадр серии, присланный клиентом до основного фото (одноразово):
@@ -145,7 +152,7 @@ def _recognize_job_run(job, raw, taken, alt, dev, t0, ip):
         _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
                  problems=d.get('problems'), seconds=d.get('seconds'), done=False,
                  model=d.get('model'), step_seconds=d.get('step_seconds'),
-                 step_est=d.get('step_est'))
+                 step_est=d.get('step_est'), steps=d.get('steps'), verify=d.get('verify'))
     try:
         res = recognize(raw, taken=taken, progress=prog, alt_jpeg=alt)
     except Exception as e:
@@ -182,7 +189,7 @@ def _recognize_again_job_run(job, slot, taken2, dev, who):
         _job_set(job, try_=d.get('try'), max_=d.get('max'), stage=d.get('stage'),
                  problems=d.get('problems'), seconds=d.get('seconds'), done=False,
                  model=d.get('model'), step_seconds=d.get('step_seconds'),
-                 step_est=d.get('step_est'))
+                 step_est=d.get('step_est'), steps=d.get('steps'), verify=d.get('verify'))
     try:
         code, res = recognize_again_post(slot, taken2, progress=prog, dev_id=dev.get('id'))
     except Exception as e:
@@ -874,6 +881,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         except Exception:
             im_alt = None
     ladder = _escalation_ladder(im_alt is not None)
+    steps_list = _ladder_steps(ladder)
     cost_box = [0.0]
     warnings = []
     best = None          # (проблем, результат, путь, pls, deck_limit) — лучшая попытка
@@ -892,7 +900,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                       'problems': problems, 'seconds': round(time.time() - t0, 1),
                       'model': MODEL_TITLES.get(model, model or ''),
                       'step_seconds': round(time.time() - (step_t0 or t0), 1),
-                      'step_est': est or 9})
+                      'step_est': est or 9, 'steps': steps_list,
+                      'verify': MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY)})
         except Exception:
             pass
 
@@ -2262,7 +2271,9 @@ class Handler(BaseHTTPRequestHandler):
                 # JSON → «Unexpected token '<'»). Фото приняли, задача пошла; ход и
                 # результат — через /api/recognize/progress (job.result).
                 _job_set(job, try_=0, max_=5, stage='отправка фото', problems=None,
-                         seconds=0.0, done=False)
+                         seconds=0.0, done=False,
+                         steps=_ladder_steps(_escalation_ladder(alt is not None)),
+                         verify=MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY))
                 threading.Thread(target=_recognize_job_run, daemon=True,
                                  args=(job, raw, taken, alt, dev, t0,
                                        self.client_address[0])).start()
