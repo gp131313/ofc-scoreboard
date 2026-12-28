@@ -6,7 +6,7 @@ HTTP-сервис (по умолчанию 127.0.0.1:8101), вызывается
 карты с координатами, P_WHOLE), линии 3/5/5 восстанавливает cards_to_lines. ~8 с, ~0.04 ₽.
 Если в раскладе дубль карты (одна колода) или не все 13 карт — лестница эскалации:
 второй кадр серии -> другая модель (gemini-3.6-flash) -> кропы по bbox на gemini-3.1-pro-preview.
-Масти после успеха перепроверяются сеткой кропов (gemini-3.6-flash) и цветом пикселей.
+Масти после успеха перепроверяются вторым чтением всего фото другой моделью (gemini-3.1-flash-lite) и цветом пикселей.
 Картинки режутся PIL'ом; внешний запрос — только к RouterAI (OpenAI-совместимый chat/completions).
 
 Ключ: переменная окружения ROUTERAI_API_KEY или строка HERMES_CUSTOM_ROUTERAI_API_KEY
@@ -36,16 +36,18 @@ ENV_PATH = os.environ.get('OFC_ENV_FILE') or os.path.expanduser('~/.hermes/.env'
 KEY_NAME = os.environ.get('OFC_KEY_NAME') or 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'anthropic/claude-haiku-5.5'              # первая: дешёвая (~0.04 ₽/фото), ~8 с; точность как у flash (обкатка 28.12)
-MODEL_ALT = 'google/gemini-3.6-flash'             # вторая: другое семейство (иные ошибки), ~4 с, ~0.2 ₽/фото
-MODEL_VERIFY = MODEL_ALT                           # проверка мастей (сетка кропов) — другая модель, чем первое чтение
+MODEL_ALT = 'google/gemini-3.6-flash'             # ступень эскалации «другая модель», ~4 с, ~0.2 ₽/фото
+MODEL_VERIFY = 'google/gemini-3.1-flash-lite'     # проверка мастей: второе чтение всего фото, другая семья (~2 с, ~0.07 ₽)
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
-MODEL_TITLES = {MODEL: 'Claude Haiku 5.5', MODEL_ALT: 'Gemini 3.6 Flash', MODEL_PRO: 'Gemini 3.1 Pro (кропы)'}
+MODEL_TITLES = {MODEL: 'Claude Haiku 5.5', MODEL_ALT: 'Gemini 3.6 Flash',
+                MODEL_VERIFY: 'Gemini 3.1 Flash Lite', MODEL_PRO: 'Gemini 3.1 Pro (кропы)'}
 # У haiku-5.5 «мышление» включено по умолчанию (adaptive thinking) и при max_tokens съедает
 # весь ответ: completion 3000-8000 токенов рассуждений, content пустой -> «в ответе модели
 # нет JSON», 20-180 с и до 1 ₽ за фото. Чтению карт рассуждения не нужны: с
 # reasoning.enabled=false обкатка 28.12 дала 13/13 на 6 вариантах фото (размытие, темно,
-# jpeg q40, уменьшение), 2.4 с и 0.033 ₽ против 8-42 с и 0.08-0.20 ₽. У gemini мышления нет —
-# параметр туда не шлём (проверено: reasoning_tokens=None и без него).
+# jpeg q40, уменьшение), 2.4 с и 0.033 ₽ против 8-42 с и 0.08-0.20 ₽.
+# У gemini рассуждения скрытые (в usage это completion_tokens, не reasoning_tokens) и
+# параметр reasoning их не выключает — для gemini его не шлём (с ним ответы портятся).
 REASONING_OFF = {MODEL: {'enabled': False}}
 # Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
 # пробуем следующую ступень — до положительного результата или конца лестницы.
@@ -245,13 +247,6 @@ P_WHOLE = """Фото стола для китайского покера (OFC).
 {"players":[{"position":"bottom","bbox":[x0,y0,x1,y1],"cards":[{"c":"Ah","x":120,"y":340}, ...]}]}
 Обозначение карт: ранг 2..9,T,J,Q,K,A + масть s/h/d/c (пример "Th"). Ровно 13 карт на игрока."""
 
-# Второе чтение мастей: сетка увеличенных кропов карт (см. _grid_verify).
-P_GRID = """На изображении сетка из 13 фрагментов фото: в каждой ячейке — одна игральная карта из колоды (карты лежат в раскладе китайского покера, могут быть чуть повёрнуты).
-Перечисли карты по ячейкам: слева направо, сверху вниз, по строкам.
-Для каждой карты назови ранг и масть. Обозначения: ранг 2..9,T,J,Q,K,A; масть s=пики, h=червы, d=бубны, c=трефы (пример "Ah" — туз червей, "Td" — десятка бубен).
-Масть определяй по форме значка: пики — остроконечная фигура с ножкой, трефы — трилистник, червы — сердце, бубны — ромб. Цвет: s и c — чёрные, h и d — красные.
-Ответь ТОЛЬКО JSON: {"cards":["Ah","Td", ...]} — ровно 13 элементов в порядке ячеек."""
-
 P_ONE = """На фрагменте фото — одна игральная карта из колоды (расклад китайского покера, карта может быть чуть повёрнута).
 Назови её ранг и масть. Обозначения: ранг 2..9,T,J,Q,K,A; масть s=пики, h=червы, d=бубны, c=трефы.
 Масть определяй по форме значка: пики — остроконечная фигура с ножкой, трефы — трилистник, червы — сердце, бубны — ромб.
@@ -325,8 +320,10 @@ def parse_cards_xy(txt):
     return out
 
 
-def cards_to_lines(cards):
-    """13 карт с координатами -> линии 3/5/5: ищем направление, по которому точки делятся на полосы."""
+def _lines_order(cards):
+    """Индексы 13 карт в порядке трёх линий (3/5/5); внутри линии — слева направо.
+    Направление линий ищется перебором угла: берём то, при котором точки лучше всего
+    делятся на три плотные полосы."""
     if len(cards) != 13:
         raise ValueError('получено %d карт вместо 13' % len(cards))
     pts = [(c[1], c[2]) for c in cards]
@@ -344,14 +341,32 @@ def cards_to_lines(cards):
                 m = sum(seg) / len(seg)
                 ss += sum((v - m) ** 2 for v in seg)
             if best is None or ss < best[0]:
-                best = (ss, o)
-    o = best[1]
+                best = (ss, o, nx, ny)
+    _ss, o, nx, ny = best
+    tx, ty = -ny, nx            # ось вдоль линии; разворачиваем слева направо
+    if tx < 0 or (tx == 0 and ty < 0):
+        tx, ty = -tx, -ty
+    out = []
+    for a, b in ((0, 3), (3, 8), (8, 13)):
+        out += sorted(o[a:b], key=lambda i: pts[i][0] * tx + pts[i][1] * ty)
+    return out
+
+
+def cards_to_lines(cards):
+    """13 карт с координатами -> линии 3/5/5: ищем направление, по которому точки делятся на полосы."""
+    o = _lines_order(cards)
     g3, g5a, g5b = o[:3], o[3:8], o[8:]
     return {
         'top': [cards[i][0] for i in g3],
         'mid': [cards[i][0] for i in g5a],
         'bot': [cards[i][0] for i in g5b],
     }
+
+
+def _cards_canon(cards):
+    """13 карт в каноническом порядке (верх/середина/низ, слева направо) — чтобы
+    сверять два чтения позиционно, даже если модель перечислила карты иначе."""
+    return [cards[i] for i in _lines_order(cards)]
 
 
 def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None):
@@ -551,7 +566,7 @@ def _whole_players(im, temperature=0, taken=None, model=None):
     return out, c
 
 
-# ─────────────── верификация мастей: сетка кропов + цвет пикселей ───────────────
+# ─────────── верификация мастей: второе чтение всего фото + цвет пикселей ───────────
 
 def _step_px(cards, W):
     """Медианный шаг между соседними картами расклада в пикселях фото
@@ -565,22 +580,6 @@ def _step_px(cards, W):
         return None
     steps.sort()
     return steps[len(steps) // 2] / 1000.0 * W
-
-
-def _grid_image(im, cards, step, tile=190, cols=5):
-    """Сетка увеличенных кропов вокруг центров карт: карта крупнее, чем на всём фото."""
-    W, H = im.size
-    half = step * 0.55
-    rows = (len(cards) + cols - 1) // cols
-    grid = Image.new('RGB', (cols * tile, rows * tile), (30, 30, 30))
-    for i, (_, x, y) in enumerate(cards):
-        cx, cy = x / 1000.0 * W, y / 1000.0 * H
-        box = (max(0, int(cx - half)), max(0, int(cy - half)),
-               min(W, int(cx + half)), min(H, int(cy + half)))
-        if box[2] - box[0] < 4 or box[3] - box[1] < 4:
-            continue
-        grid.paste(im.crop(box).resize((tile, tile)), ((i % cols) * tile, (i // cols) * tile))
-    return grid
 
 
 def _red_frac(im, x, y, rad):
@@ -611,30 +610,72 @@ def _card_is_red(im, x, y, step):
     return None   # между порогами — не уверены
 
 
-def _grid_verify(im, cards):
-    """Второе чтение мастей: сетка увеличенных кропов карт одним запросом.
-    Возвращает ([card]*13 | None, cost)."""
-    if len(cards) != 13:
-        return None, 0.0
-    step = _step_px(cards, im.size[0])
-    if not step or step < 8:
-        return None, 0.0
+def _bbox_iou(a, b):
+    """Пересечение двух bbox ([x0,y0,x1,y1] в одних единицах) — доля от большей площади."""
+    if len(a) != 4 or len(b) != 4:
+        return 0.0
+    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    sa = max(0.0, (a[2] - a[0]) * (a[3] - a[1]))
+    sb = max(0.0, (b[2] - b[0]) * (b[3] - b[1]))
+    big = max(sa, sb)
+    return inter / big if big > 0 else 0.0
+
+
+def _verify_read(im, p):
+    """Второе чтение мастей: всё фото целиком (P_WHOLE), но другой моделью (MODEL_VERIFY).
+
+    Раньше читали «сетку» увеличенных кропов одним запросом — оказалось хуже по всем
+    статьям: на сетке модели путают масти и ячейки (haiku 0-3/13, flash-lite 9-11/13),
+    а на целом фото все читают 13/13; плюс gemini-3.6-flash на сетке тратил ~1900
+    токенов на скрытые рассуждения — 11-20 с и 0.7-0.9 ₽ за запрос, а иногда весь
+    max_tokens уходил на них (finish_reason=length) и JSON не было («второе чтение
+    мастей не удалось»).
+
+    Возвращает ([card]*13 в каноническом порядке | None, cost)."""
     try:
-        grid = _grid_image(im, cards, step)
-        txt, c = ask([{'type': 'text', 'text': P_GRID}, img_block(grid, 1600)], max_tokens=2000,
-                     model=MODEL_VERIFY)
+        txt, c = ask([{'type': 'text', 'text': P_WHOLE}, img_block(im, 1200)],
+                     max_tokens=4000, model=MODEL_VERIFY)
     except Exception as e:
-        log_event({'event': 'grid_error', 'error': '%s: %s' % (type(e).__name__, e)})
+        log_event({'event': 'verify_error', 'error': '%s: %s' % (type(e).__name__, e)})
         return None, 0.0
     try:
         obj = parse_json(txt)
-        arr = obj.get('cards') if isinstance(obj, dict) else None
+    except Exception as e:
+        log_event({'event': 'verify_nojson', 'error': str(e)[:200], 'text': (txt or '')[:300]})
+        return None, c
+    players = obj.get('players') if isinstance(obj, dict) else None
+    if not isinstance(players, list) or not players:
+        return None, c
+    best = None
+    for q in players:
+        if not isinstance(q, dict):
+            continue
+        iou = _bbox_iou(_bbox_pct(q.get('bbox') or []), p.get('bbox') or [])
+        if best is None or iou > best[0]:
+            best = (iou, q)
+    if best is None:
+        return None, c
+    cards = []
+    for it in (best[1].get('cards') or []):
+        if not isinstance(it, dict):
+            continue
+        try:
+            x, y = float(it.get('x')), float(it.get('y'))
+        except Exception:
+            continue
+        card = norm_card(it.get('c'))
+        if card != '??':
+            cards.append((card, x, y))
+    if len(cards) != 13:
+        return None, c
+    try:
+        return [c0 for c0, _x, _y in _cards_canon(cards)], c
     except Exception:
         return None, c
-    out = [norm_card(x) for x in (arr or [])][:13]
-    if len(out) != 13 or any(x == '??' for x in out):
-        return None, c
-    return out, c
 
 
 def _ask_one_card(im, card_xy, step):
@@ -659,7 +700,7 @@ def _ask_one_card(im, card_xy, step):
 
 
 def _reconcile_cards(im, cards, grid_cards):
-    """Сводит два чтения мастей карт (первое — whole, второе — сетка кропов).
+    """Сводит два чтения мастей карт (первое — haiku, второе — другая модель, оба по всему фото).
     При расхождении решает по цвету пикселей карты, а если цвет не различает —
     точечный переспрос по этой карте. Возвращает (новый cards, исправления, спорные)."""
     W = im.size[0]
@@ -689,7 +730,7 @@ def _reconcile_cards(im, cards, grid_cards):
 
 
 def _verify_suits(im, pls, result, deck_limit, taken):
-    """Второе чтение мастей: сетка увеличенных кропов карт + сверка с первым чтением.
+    """Второе чтение мастей (всё фото, другая модель) + сверка с первым чтением.
     Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
     Запросы по разным раскладам идут параллельно. Возвращает (result, cost, warnings, fixes)."""
     def one(job):
@@ -698,12 +739,18 @@ def _verify_suits(im, pls, result, deck_limit, taken):
         cost, warns, fixes, unsure, new_cards = 0.0, [], [], [], None
         if len(cards) != 13:
             return i, None, cost, warns, fixes, unsure
-        grid_cards, c = _grid_verify(im, cards)
+        try:
+            # Оба чтения — в каноническом порядке (верх/середина/низ, слева направо),
+            # чтобы сравнивать позиционно.
+            canon = _cards_canon(cards)
+        except Exception:
+            return i, None, cost, warns, fixes, unsure
+        second, c = _verify_read(im, p)
         cost += c
-        if not grid_cards:
+        if not second:
             warns.append('%s: второе чтение мастей не удалось' % p['position'])
             return i, None, cost, warns, fixes, unsure
-        new_cards, fixes, unsure = _reconcile_cards(im, cards, grid_cards)
+        new_cards, fixes, unsure = _reconcile_cards(im, canon, second)
         return i, new_cards, cost, warns, fixes, unsure
 
     jobs = list(enumerate(pls))
