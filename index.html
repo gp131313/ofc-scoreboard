@@ -716,7 +716,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v94';
+const APP_VERSION = 'ofc-v95';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1204,6 +1204,7 @@ let who = null;            // {type:'player', idx:0..7} | {type:'guest'}
 let remoteRev = 0;
 let pushTimer = null;
 let pendingPush = false;
+let lastPushedHand = null;   // рука, отправленная в последнем пше — для мержа при 409
 
 function isGuest(){ return !who || who.type === 'guest'; }
 function isHost(){ return !!who && who.type === 'player' && state.host === who.idx; }
@@ -1258,14 +1259,22 @@ async function pushState(){
       if (serverState && msg.status === 403) applyRemote(msg.rev, serverState);
       toast('Синхронизация не выполнена: ' + escapeHtml(msg.error || ('HTTP ' + msg.status)) + '. Локальные данные сохранены.');
     };
+    lastPushedHand = (who && who.type === 'player') ? JSON.parse(JSON.stringify(state.cur.hands[who.idx] || null)) : null;
     const r = await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rev: remoteRev, state: state }) });
     const d = await r.json();
     if (r.status === 401 || d.need_invite){ pendingPush = false; sessionLost(); return; }
     if (r.status === 409 && d.state){
       const myHand = state.cur.hands[who.idx];
+      const srvHands = ((d.state || {}).cur || {}).hands || [];
       applyRemote(d.rev, d.state);
-      state.cur.hands[who.idx] = myHand;
+      // свою руку возвращаем, только если на сервере она ровно та, что пушили в прошлый раз:
+      // тогда конфликт затёр нашу правку. Если серверная рука другая (автораскладка очистила
+      // стол, либо зашли с двух устройств) — принимаем серверную, свою не всовываем.
+      if (who.type === 'player' && lastPushedHand &&
+          JSON.stringify(srvHands[who.idx]) === JSON.stringify(lastPushedHand)){
+        state.cur.hands[who.idx] = myHand;
+      }
       saveLocal(); renderAll();
       schedulePush();
     } else if (d.ok){
@@ -1327,7 +1336,7 @@ async function syncState(){
     const r = await fetch('/api/state', { cache: 'no-store' });
     const d = await r.json();
     if (!d.ok){
-      if (d.need_invite || d.pending || r.status === 401) sessionLost();
+      if (d.need_invite || d.pending || d.away || r.status === 401) sessionLost();
       return;
     }
     if (d.state === null){
@@ -1344,14 +1353,18 @@ async function syncState(){
 let pollDevTick = 0;
 async function pollState(){
   if (document.hidden || pendingPush) return;
+  const reqRev = remoteRev;
   try{
     const r = await fetch('/api/state', { cache: 'no-store' });
     const d = await r.json();
     if (!d.ok){
-      if (d.need_invite || d.pending || r.status === 401) sessionLost();
+      if (d.need_invite || d.pending || d.away || r.status === 401) sessionLost();
       return;
     }
-    if (d.rev !== remoteRev){
+    // локальная правка ещё в полёте (или ответ поллинга, начавшегося до нашего пуша) —
+    // серверный снимок не перетираем; новый rev подтянет следующий опрос
+    if (pendingPush || pushTimer) return;
+    if (d.rev > remoteRev && d.rev > reqRev){
       if (d.state === null){ remoteRev = d.rev; return; }
       applyRemote(d.rev, d.state);
     }
@@ -2883,6 +2896,10 @@ async function freezePlayer(i){
   if (!isHost()){ toast('Заморозить может только ведущий'); return; }
   if (i === state.host){ toast('Ведущего заморозить нельзя'); return; }
   if (seats() <= MIN_SEATS){ toast('За столом минимум ' + MIN_SEATS + ' игрока'); return; }
+  if ((state.deals || []).length){
+    toast('Серия идёт — заморозить можно после закрытия серии (иначе очки замораживаемого потеряются)');
+    return;
+  }
   if ((state.cur.hands || []).some(handHasCards)){
     toast('Сначала завершите раздачу: в руках ещё есть карты');
     return;
@@ -2897,6 +2914,7 @@ async function freezePlayer(i){
     if (i !== last){
       const d1 = await postJson('/api/swap', { a: i, b: last });
       if (!d1.ok){ toast(escapeHtml(d1.error || 'не удалось переставить места')); return; }
+      if (typeof d1.host === 'number' && d1.host !== state.host){ state.host = d1.host; } // ведущий «ехал» со своим устройством
       swapSeats(i, last);
     }
   }catch(e){ toast('Сервер недоступен'); return; }

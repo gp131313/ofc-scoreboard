@@ -909,8 +909,21 @@ def claim_device(player, label='', th=None):
 # Введя ПИН, устройство выбирает игрока (или «гость») и становится активным.
 # После 5 неверных попыток с одного IP — пауза 60 с.
 PIN_FAILS = {}          # ip -> (fails, until)
+PIN_FAILS_GLOBAL = [0, 0]   # [fails, until] — дробление попыток по IP не уводит от паузы
 PIN_FAIL_MAX = 5
 PIN_FAIL_LOCK = 60
+PIN_GLOBAL_MAX = 40
+PIN_GLOBAL_LOCK = 300
+
+_IP_RE = re.compile(r'^[0-9a-fA-F:.]{1,45}$')
+
+
+def _client_ip(handler):
+    """Реальный IP клиента: за nginx — из X-Real-IP, иначе адрес соединения."""
+    ip = (handler.headers.get('X-Real-IP') or '').strip()
+    if ip and _IP_RE.match(ip):
+        return ip
+    return (handler.client_address or ('',))[0]
 
 
 def _pin_hash(pin):
@@ -934,6 +947,12 @@ def pin_enabled():
 def pin_check(pin, ip=''):
     """Проверка ПИН. Возвращает (ok, error_text, wait_seconds)."""
     now = time.time()
+    gfails, guntil = PIN_FAILS_GLOBAL
+    if guntil and guntil > now:
+        return False, 'слишком много попыток — подождите %d с' % int(guntil - now + 1), int(guntil - now + 1)
+    if guntil:
+        PIN_FAILS_GLOBAL[0] = 0
+        PIN_FAILS_GLOBAL[1] = 0
     fails, until = PIN_FAILS.get(ip, (0, 0))
     if until and until > now:
         return False, 'слишком много попыток — подождите %d с' % int(until - now + 1), int(until - now + 1)
@@ -944,8 +963,13 @@ def pin_check(pin, ip=''):
         return False, 'вход по ПИН-коду не настроен', 0
     if secrets.compare_digest(_pin_hash(str(pin or '').strip()), want):
         PIN_FAILS.pop(ip, None)
+        PIN_FAILS_GLOBAL[0] = 0
         return True, None, 0
     fails += 1
+    PIN_FAILS_GLOBAL[0] += 1
+    if PIN_FAILS_GLOBAL[0] >= PIN_GLOBAL_MAX:
+        PIN_FAILS_GLOBAL[0] = 0
+        PIN_FAILS_GLOBAL[1] = now + PIN_GLOBAL_LOCK
     if fails >= PIN_FAIL_MAX:
         PIN_FAILS.pop(ip, None)
         PIN_FAILS[ip] = (0, now + PIN_FAIL_LOCK)
@@ -1123,6 +1147,24 @@ def shared_state_post(body, dev):
             protected = ('deals', 'closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat', 'bench')
             if any(new_state.get(k) != cur_state.get(k) for k in protected):
                 return 403, {'ok': False, 'error': 'эти поля меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
+            # Белый список для не-ведущего: разрешены только своя рука, cur.active и cur.line.
+            # Всё остальное (cur.disputed / dealClosed / dealId / fixes и любые новые поля) — 403.
+            # Сравниваем снимок серверного state с подставленной разрешённой дельтой.
+            expected = json.loads(json.dumps(cur_state))
+            exp_cur = expected.setdefault('cur', {})
+            exp_hands = exp_cur.setdefault('hands', [])
+            if who < len(exp_hands) and who < len(new_hands):
+                exp_hands[who] = new_hands[who]
+            new_cur = new_state.get('cur') or {}
+            if 'active' in new_cur:
+                exp_cur['active'] = new_cur['active']
+            if 'line' in new_cur:
+                exp_cur['line'] = new_cur['line']
+            exp_cur.pop('ok', None)
+            norm_new = json.loads(json.dumps(new_state))
+            (norm_new.get('cur') or {}).pop('ok', None)
+            if json.dumps(expected, sort_keys=True, ensure_ascii=False) != json.dumps(norm_new, sort_keys=True, ensure_ascii=False):
+                return 403, {'ok': False, 'error': 'поля вне ваших прав', 'rev': cur['rev'], 'state': cur_state}
         # Защита от копий раунда: одна и та же раздача (те же карты и очки)
         # не может попасть в серию дважды, даже если сохраняли с двух устройств.
         if isinstance(new_state.get('deals'), list):
@@ -1304,7 +1346,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self._send(400, {'ok': False, 'error': err})
                 return
-            ip = (self.client_address or ('',))[0]
+            ip = _client_ip(self)
             ok, perr, wait = pin_check(body.get('pin'), ip)
             if not ok:
                 self._send(403, {'ok': False, 'error': perr, 'wait': wait})
@@ -1387,20 +1429,42 @@ class Handler(BaseHTTPRequestHandler):
             if not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x < MAX_SEATS for x in (a, b)):
                 self._send(400, {'ok': False, 'error': 'a и b — 0..7'})
                 return
-            with DEV_LOCK:
-                d = _dev_load()
-                for x in d['devices']:
-                    if x.get('player') == a:
-                        x['player'] = b
-                    elif x.get('player') == b:
-                        x['player'] = a
-                for i in d['invites']:
-                    if i.get('player') == a:
-                        i['player'] = b
-                    elif i.get('player') == b:
-                        i['player'] = a
-                _dev_save(d)
-            self._send(200, {'ok': True, 'devices': public_devices()})
+            if a == b:
+                self._send(400, {'ok': False, 'error': 'a и b — разные места'})
+                return
+            # STATE_LOCK -> DEV_LOCK (обратного порядка вложенности в коде нет)
+            with STATE_LOCK:
+                cur = load_shared_state()
+                cur_state = cur.get('state') or {}
+                cur_host = cur_state.get('host')
+                with DEV_LOCK:
+                    d = _dev_load()
+                    for x in d['devices']:
+                        if x.get('player') == a:
+                            x['player'] = b
+                        elif x.get('player') == b:
+                            x['player'] = a
+                    for i in d['invites']:
+                        if i.get('player') == a:
+                            i['player'] = b
+                        elif i.get('player') == b:
+                            i['player'] = a
+                    _dev_save(d)
+                # ведущий «едет» со своим устройством: host привязан к устройству, а не к номеру места.
+                # иначе swap с участием ведущего молча отнимал у него права (state.host остался бы на старом месте)
+                new_host = cur_host
+                if isinstance(cur_host, int) and not isinstance(cur_host, bool) and 0 <= cur_host < MAX_SEATS:
+                    if cur_host == a:
+                        new_host = b
+                    elif cur_host == b:
+                        new_host = a
+                if new_host != cur_host:
+                    cur_state = dict(cur_state)
+                    cur_state['host'] = new_host
+                    cur['rev'] += 1
+                    cur['state'] = cur_state
+                    save_shared_state(cur)
+            self._send(200, {'ok': True, 'devices': public_devices(), 'host': new_host})
             return
         if self.path.startswith('/api/devices/reassign'):
             # вернуть игрока из заморозки не по очереди: устройства переезжают на его новое место
