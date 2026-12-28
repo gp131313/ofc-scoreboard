@@ -751,7 +751,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v101';
+const APP_VERSION = 'ofc-v102';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -975,8 +975,9 @@ function lineCombos(ln, cards){
   if (!cards || !cards.length) return {name: '', royal: 0, hl: [], complete: false};
   if (cards.length === maxLen){
     const ev = ln === 'top' ? ev3(cards) : ev5(cards);
-    // «хай-кард» — сравниваются все карты линии, поэтому подсвечиваем их целиком
-    const hl = ev.k === 0 ? cards.slice() : comboParticipants(row, ev, cards);
+    // «хай-кард»: ярко только старшая карта (она решает чаще всего), остальные — блеклые
+    const topR = Math.max(...cards.map(cRankNum));
+    const hl = ev.k === 0 ? cards.filter(c => cRankNum(c) === topR) : comboParticipants(row, ev, cards);
     const kick = comboKickers(row, ev, cards);
     return {name: comboName(row, ev), royal: royalty(row, ev), hl, kick, kickNote: kickNote(kick), complete: true};
   }
