@@ -32,7 +32,7 @@ ENV_PATH = os.path.expanduser('~/.hermes/.env')
 KEY_NAME = 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.6-flash'                 # быстрая: всё фото одним запросом (~5 с)
-MODEL_ALT = 'google/gemini-3.7-flash'             # вторая модель для эскалации (другое чтение)
+MODEL_ALT = 'anthropic/claude-haiku-5.5'          # вторая модель для эскалации: другое семейство (иные ошибки), ~0.04 ₽/фото
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
 # Лестница эскалации: пока результат с проблемой ('??' или дубль сверх лимита колод),
 # пробуем следующую ступень — до положительного результата или конца лестницы.
