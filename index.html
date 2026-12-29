@@ -783,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v114';
+const APP_VERSION = 'ofc-v115';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1317,7 +1317,7 @@ let who = null;            // {type:'player', idx:0..7} | {type:'guest'}
 let remoteRev = 0;
 let pushTimer = null;
 let pendingPush = false;
-let lastPushedHand = null;   // рука, отправленная в последнем пше — для мержа при 409
+let acceptedBase = null;     // снимок state, принятый с сервера (база для «что мы меняли локально»)
 
 function isGuest(){ return !who || who.type === 'guest'; }
 function isHost(){ return !!who && who.type === 'player' && state.host === who.idx; }
@@ -1372,27 +1372,38 @@ async function pushState(){
       if (serverState && msg.status === 403) applyRemote(msg.rev, serverState);
       toast('Синхронизация не выполнена: ' + escapeHtml(msg.error || ('HTTP ' + msg.status)) + '. Локальные данные сохранены.');
     };
-    lastPushedHand = (who && who.type === 'player') ? JSON.parse(JSON.stringify(state.cur.hands[who.idx] || null)) : null;
+    const mineHands = (state.cur && state.cur.hands) || [];
+    const baseHands = ((acceptedBase || {}).cur || {}).hands || [];
     const r = await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rev: remoteRev, state: state }) });
     const d = await r.json();
     if (r.status === 401 || d.need_invite){ pendingPush = false; sessionLost(); return; }
     if (r.status === 409 && d.state){
-      const myHand = state.cur.hands[who.idx];
+      // 409 = кто-то успел сохранить раньше (оба нажали «Заполнить» в одну секунду).
+      // Берём серверный state, но возвращаем СВОИ локальные правки рук: те руки, что
+      // мы меняли после последнего принятого снимка (acceptedBase) и которых на сервере
+      // ещё нет. Игрок возвращает только свою руку, ведущий — любую изменённую.
+      // Раньше сверяли с lastPushedHand (рука из неудавшегося пуша) — при гонке она
+      // никогда не совпадала с серверной, и набранный расклад пропадал (29.12, Мила).
       const srvHands = ((d.state || {}).cur || {}).hands || [];
       applyRemote(d.rev, d.state);
-      // свою руку возвращаем, только если на сервере она ровно та, что пушили в прошлый раз:
-      // тогда конфликт затёр нашу правку. Если серверная рука другая (автораскладка очистила
-      // стол, либо зашли с двух устройств) — принимаем серверную, свою не всовываем.
-      if (who.type === 'player' && lastPushedHand &&
-          JSON.stringify(srvHands[who.idx]) === JSON.stringify(lastPushedHand)){
-        state.cur.hands[who.idx] = myHand;
+      let kept = 0;
+      for (let k = 0; k < mineHands.length; k++){
+        const sigMine = JSON.stringify(mineHands[k] || null);
+        if (sigMine === JSON.stringify(baseHands[k] || null)) continue;   // эту руку мы не меняли
+        if (sigMine === JSON.stringify(srvHands[k] || null)) continue;    // уже дошла до сервера
+        if (who.idx === k || isHost()){
+          state.cur.hands[k] = mineHands[k];
+          kept++;
+        }
       }
+      if (kept) toast('Ваш расклад сохранён — отправляю на сервер ещё раз');
       saveLocal(); renderAll();
       schedulePush();
     } else if (d.ok){
       pendingPush = false;
       remoteRev = d.rev;
+      acceptedBase = JSON.parse(JSON.stringify(state));
     } else {
       fail(Object.assign(d, {status: r.status}), d.state);
     }
@@ -1419,6 +1430,7 @@ function applyRemote(rev, st){
   }
   if (who && who.type === 'player' && !isHost()) state.cur.active = who.idx;
   saveLocal();
+  acceptedBase = JSON.parse(JSON.stringify(state));
   renderAll();
   applyRole();
   // окно «Результат раздачи» держим в актуальном виде: чужая правка карт пересчитывает расчёт,
