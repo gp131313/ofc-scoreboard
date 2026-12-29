@@ -740,7 +740,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
-        <li><b>Gemini Flash latest</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini 3.1 Flash Lite). ~8–15 с, ~0.2–0.5 ₽.</li>
+        <li><b>Gemini Flash latest</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini 3.1 Flash Lite). Параллельно то же фото читает локальная <b>Ферма Gemma 4 26B</b> — бесплатный третий голос при сверке мастей. ~8–15 с, ~0.2–0.5 ₽.</li>
         <li><b>Консилиум трёх моделей</b> — Gemini Flash latest, Claude Haiku 5.5 и Qwen 3.8 Flash (три разных семейства) голосуют по второму кадру серии, если он есть, иначе перечитывают тот же кадр. ~20–40 с, ~0.8–1.2 ₽.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — то же по второму кадру серии.</li>
@@ -783,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v116';
+const APP_VERSION = 'ofc-v117';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3796,6 +3796,14 @@ function showRecognized(d){
   if (d.suit_fixes && d.suit_fixes.length){
     html += '<div class="err" style="margin-bottom:8px;opacity:.8">Масть уточнена по крупному плану: '
       + d.suit_fixes.map(x => escapeHtml(x.from) + ' → ' + escapeHtml(x.to)).join(', ') + '</div>';
+  }
+  if (d.farm){
+    html += '<div class="muted" style="margin-bottom:8px;font-size:13px">Локальный голос фермы ('
+      + escapeHtml(d.farm.model || 'Gemma 4 26B') + '): '
+      + (d.farm.ok
+        ? 'прочитал это же фото за ' + Math.round(d.farm.seconds || 0) + ' с и участвовал в сверке мастей — 0 ₽'
+        : 'не ответил — сверка мастей шла без него')
+      + '</div>';
   }
   html += '<div id="recog-dupes"></div>';
   html += '<p class="muted" style="margin:-2px 0 10px;font-size:13px">Карта распознана неверно? Нажмите на неё — выберите правильную. ' +
