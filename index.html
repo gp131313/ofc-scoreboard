@@ -224,6 +224,8 @@ button{font-family:inherit;}
 .card .cs{font-size:10px; margin-top:-1px; font-weight:700;}
 .card .cm{position:absolute; right:2px; bottom:0; font-size:1.8em; opacity:.3; line-height:1.05;}
 .card.red{color:#c62828;}
+.card.clubs{color:#1c7a3c;}          /* трефы — зелёные: ♣ отличим от ♠ с первого взгляда */
+.clubs{color:#5fd486;}
 .card.used{opacity:.25; }
 .card.mine{outline:2px solid #7fd487; background:linear-gradient(160deg,#f0fbf2 0%,#d5ecd8 100%);}
 .card .r10{font-size:.82em; letter-spacing:-.6px;}
@@ -323,12 +325,14 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   border:1px solid transparent; border-bottom:2px dotted rgba(120,170,255,.6); border-radius:7px; padding:1px 6px 2px;
   margin:0 1px; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;}
 .rc-c.red{color:#ff8a8a;}
+.rc-c.clubs{color:#7fe0a0;}
 .rc-c.bad{color:#ff9d9d; border-bottom-color:rgba(255,120,120,.7);}
 .rc-c:active{background:rgba(120,170,255,.28);}
 .rc-pick-grid{display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;}
 .rc-pick-grid.ranks{grid-template-columns:repeat(auto-fit, minmax(64px, 1fr));}
 .rc-pick-btn{font-size:20px; padding:12px 6px; text-align:center;}
 .rc-pick-btn.red{color:#ff8a8a;}
+.rc-pick-btn.clubs{color:#7fe0a0;}
 .qr-panel{text-align:center;}
 .qr-wrap{display:inline-block; background:#fff; padding:12px; border-radius:14px; margin:6px 0 12px;}
 .qr-wrap img{display:block; width:min(300px, 70vw); height:auto;}
@@ -783,7 +787,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v121';
+const APP_VERSION = 'ofc-v122';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1095,7 +1099,7 @@ function lineCombos(ln, cards){
 function inlineCardCls(c, le){
   const isHl = le.hl.indexOf(c) >= 0;
   const isKick = (le.kick || []).indexOf(c) >= 0;
-  let s = 'card inline' + (isRed(c) ? ' red' : '');
+  let s = 'card inline' + suitCls(c[1]);
   if (isHl) s += ' hl';
   else if (isKick) s += ' kick';
   else if (le.hl.length) s += ' dim';
@@ -1701,6 +1705,7 @@ function cardHtml(c, inLine){
          '<span class="cm">' + s + '</span>';
 }
 function isRed(c){ return !!RED_SUITS[c[1]]; }
+function suitCls(s){ return RED_SUITS[s] ? ' red' : (s === 'c' ? ' clubs' : ''); }
 function sortCards(arr){ return arr.slice().sort((a, b) => (cRankNum(b) - cRankNum(a)) || (SUIT_ORDER[a[1]] - SUIT_ORDER[b[1]])); }
 // порядок карт по возрастанию ранга (2 → A), при равенстве — по масти; общий для окна распознавания и раскладов
 function ascCards(arr){ return (arr || []).slice().sort((a, b) => {
@@ -1775,7 +1780,7 @@ function pickCardSuit(){
   let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
   h += '<p class="muted" style="margin-bottom:10px">' + (p.cur ? 'Какая карта должна стоять? Выберите масть:' : 'Выберите масть:') + '</p><div class="rc-pick-grid">';
   ['s', 'h', 'd', 'c'].forEach(s => {
-    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[s] ? ' red' : '') + '" data-s="' + s + '">' + SUITS[s] + '</button>';
+    h += '<button type="button" class="btn rc-pick-btn' + suitCls(s) + '" data-s="' + s + '">' + SUITS[s] + '</button>';
   });
   h += '</div><div class="row modal-actions">' +
     (p.onRemove ? '<button class="btn" id="pk-remove">Убрать карту</button>' : '') +
@@ -1791,10 +1796,10 @@ function pickCardRank(suit){
   if (!p) return;
   const ranks = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
   let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
-  h += '<p class="muted" style="margin-bottom:10px">Выберите ранг, масть <b class="' + (RED_SUITS[suit] ? 'red' : '') + '">' + SUITS[suit] + '</b>:</p>';
+  h += '<p class="muted" style="margin-bottom:10px">Выберите ранг, масть <b class="' + suitCls(suit).trim() + '">' + SUITS[suit] + '</b>:</p>';
   h += '<div class="rc-pick-grid ranks">';
   ranks.forEach(r => {
-    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[suit] ? ' red' : '') + '" data-r="' + r + '">' +
+    h += '<button type="button" class="btn rc-pick-btn' + suitCls(suit) + '" data-r="' + r + '">' +
       (r === 'T' ? '10' : r) + SUITS[suit] + '</button>';
   });
   h += '</div><div class="row modal-actions"><button class="btn" id="pk-back">Назад</button>' +
@@ -2540,7 +2545,7 @@ function renderDeck(){
       const c = RANKS[r] + s;
       const used = totals.get(c) || 0;
       const inMine = mineCnt(c) > 0;
-      const b = el('button', 'card' + (isRed(c) ? ' red' : '') + (inMine ? ' mine' : '') + (used >= li && !inMine ? ' used' : ''),
+      const b = el('button', 'card' + suitCls(c[1]) + (inMine ? ' mine' : '') + (used >= li && !inMine ? ' used' : ''),
         cardHtml(c) + (li > 1 && used > 0 ? '<span class="cc">×' + used + '</span>' : ''));
       b.dataset.card = c;
       if (used < li){
@@ -3710,7 +3715,7 @@ function rcCards(cards, ri, ln){
     const attrs = ' data-ri="' + ri + '" data-ln="' + ln + '" data-k="' + k + '"';
     if (!c || c === '??') return '<button type="button" class="rc-c bad"' + attrs + '>?</button>';
     const r = c[0] === 'T' ? '10' : c[0];
-    return '<button type="button" class="rc-c' + (isRed(c) ? ' red' : '') + '"' + attrs + '>' + r + SUITS[c[1]] + '</button>';
+    return '<button type="button" class="rc-c' + suitCls(c[1]) + '"' + attrs + '>' + r + SUITS[c[1]] + '</button>';
   }).join(' ');
 }
 
@@ -3739,7 +3744,7 @@ function rcPickSuit(){
   let h = '<h2>Замена карты: ' + escapeHtml(curTxt) + '</h2>';
   h += '<p class="muted" style="margin-bottom:10px">Выберите масть:</p><div class="rc-pick-grid">';
   ['s', 'h', 'd', 'c'].forEach(s => {
-    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[s] ? ' red' : '') + '" data-s="' + s + '">' + SUITS[s] + '</button>';
+    h += '<button type="button" class="btn rc-pick-btn' + suitCls(s) + '" data-s="' + s + '">' + SUITS[s] + '</button>';
   });
   h += '</div><div class="row modal-actions"><button class="btn" id="rc-pick-cancel">Назад</button></div>';
   openModal(h);
@@ -3750,9 +3755,9 @@ function rcPickSuit(){
 function rcPickRank(suit){
   const ranks = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
   let h = '<h2>Замена карты</h2><p class="muted" style="margin-bottom:10px">Выберите ранг, масть ' +
-    '<b class="' + (RED_SUITS[suit] ? 'red' : '') + '">' + SUITS[suit] + '</b>:</p><div class="rc-pick-grid ranks">';
+    '<b class="' + suitCls(suit).trim() + '">' + SUITS[suit] + '</b>:</p><div class="rc-pick-grid ranks">';
   ranks.forEach(r => {
-    h += '<button type="button" class="btn rc-pick-btn' + (RED_SUITS[suit] ? ' red' : '') + '" data-r="' + r + '">' +
+    h += '<button type="button" class="btn rc-pick-btn' + suitCls(suit) + '" data-r="' + r + '">' +
       (r === 'T' ? '10' : r) + SUITS[suit] + '</button>';
   });
   h += '</div><div class="row modal-actions"><button class="btn" id="rc-pick-back">Назад</button></div>';
