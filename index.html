@@ -780,7 +780,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v112';
+const APP_VERSION = 'ofc-v113';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -981,6 +981,50 @@ function kickNote(kick){
   const rs = [...new Set((kick || []).map(cRankNum))].sort((a, b) => b - a);
   if (!rs.length) return '';
   return 'кикер ' + RANKS[rs[0]];
+}
+
+/* ── когда кикер вообще участвует в расчёте ────────────────────────────────
+   Кикер сравнивается, только если у кого-то из соперников такая же комбинация
+   того же ранга (иначе исход решён рангом набора). Фолившему и неполной руке
+   кикеры не смотрят (−6 / ещё не считано). В остальных случаях не подсвечиваем
+   кикер на карте и не пишем «· кикер X» в подписи. */
+function lineStrength(row, ev){ return row === 0 ? (ev.k === 2 ? 3 : ev.k) : ev.k; }
+function kickBase(k){ return k === 2 ? 2 : (k === 1 || k === 3 || k === 7) ? 1 : 0; }
+function kickerMatters(evs, i, ln){
+  const row = ln === 'top' ? 0 : ln === 'mid' ? 1 : 2;
+  const A = evs[i];
+  if (!A || !A.complete || !A.valid) return false;
+  const a = A.lines[ln].ev, base = kickBase(a.k);
+  if (!base || (row === 0 && a.k !== 1)) return false;   // наверху кикер бывает только у пары
+  const sa = lineStrength(row, a);
+  for (let j = 0; j < evs.length; j++){
+    if (j === i) continue;
+    const B = evs[j];
+    if (!B || !B.complete || !B.valid) continue;
+    const b = B.lines[ln].ev;
+    if (lineStrength(row, b) !== sa) continue;
+    if ((b.key || []).slice(0, base).join(',') === (a.key || []).slice(0, base).join(',')) return true;
+  }
+  return false;
+}
+function evalHandsForUi(hands){
+  const list = (hands || []).map(h => h ? h : {top: [], mid: [], bot: []});
+  const evs = list.map(h => evalHand(h));
+  evs.forEach((ev, i) => {
+    if (!ev.complete) return;
+    ['top', 'mid', 'bot'].forEach(ln => {
+      if (kickerMatters(evs, i, ln)) return;
+      const L = ev.lines[ln];
+      if (L){ L.kick = []; L.kickNote = ''; }
+    });
+  });
+  return evs;
+}
+/* lineCombos, но с учётом того, решает ли кикер в этой линии (см. kickerMatters). */
+function lineCombosUi(ln, h, evs, i){
+  const le = lineCombos(ln, h[ln] || []);
+  if (evs && !kickerMatters(evs, i, ln)){ le.kick = []; le.kickNote = ''; }
+  return le;
 }
 
 function straightDrawHigh(rs){
@@ -2233,9 +2277,10 @@ function syncAutoDeal(){
 function renderAllHands(){
   const box = $('all-hands');
   box.innerHTML = '';
+  const evsUi = evalHandsForUi(state.cur.hands);
   for (let i = 0; i < seats(); i++){
     const h = state.cur.hands[i];
-    const ev = evalHand(h);
+    const ev = evsUi[i] || evalHand(h);
     const n = h.top.length + h.mid.length + h.bot.length;
     const card = el('div', 'ah-card c' + i);
     let badge = '<span class="muted">' + n + '/13</span>';
@@ -2248,7 +2293,7 @@ function renderAllHands(){
       const row = el('div', 'ah-line');
       const lab = el('span', 'rlab', { top: 'верх', mid: 'средняя', bot: 'низ' }[ln]);
       row.appendChild(lab);
-      const le = lineCombos(ln, h[ln]);
+      const le = lineCombosUi(ln, h, evsUi, i);
       orderCards(h[ln]).forEach(c => {
         const b = el('button', inlineCardCls(c, le), cardHtml(c));
         b.onclick = (e) => {
@@ -2355,7 +2400,8 @@ function renderDeal(){
     return;
   }
   const h = activeHand();
-  const ev = evalHand(h);
+  const evsUi = evalHandsForUi(state.cur.hands);
+  const ev = evsUi[state.cur.active] || evalHand(h);
 
   ['top', 'mid', 'bot'].forEach(ln => {
     const box = $('slots-' + ln);
@@ -2367,7 +2413,7 @@ function renderDeal(){
     };
     box.innerHTML = '';
     const maxLen = ln === 'top' ? 3 : 5;
-    const le = lineCombos(ln, h[ln]);
+    const le = lineCombosUi(ln, h, evsUi, state.cur.active);
     const cardsSorted = orderCards(h[ln]);
     cardsSorted.forEach(c => {
       const b = el('button', inlineCardCls(c, le), cardHtml(c));
@@ -2520,8 +2566,9 @@ $('modal').addEventListener('click', e => {
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
 /* расклад игрока картами — для итогового окна (то же оформление, что в «Все расклады», но без правки) */
-function handCardHtml(i, h, score){
-  const ev = evalHand(h);
+function handCardHtml(i, h, score, allHands){
+  const evsUi = evalHandsForUi(allHands || [h]);
+  const ev = evsUi[i] || evalHand(h);
   const card = el('div', 'ah-card ro c' + i);
   const head = el('div', 'ah-head');
   const nmEl = el('b', '', escapeHtml(state.names[i] || ('Игрок ' + (i + 1))));
@@ -2533,7 +2580,7 @@ function handCardHtml(i, h, score){
   card.appendChild(head);
   if (ev.complete && !ev.valid) card.appendChild(el('div', 'foul-why', escapeHtml(ev.foul)));
   ['top', 'mid', 'bot'].forEach(ln => {
-    const le = lineCombos(ln, h[ln]);
+    const le = lineCombosUi(ln, h, evsUi, i);
     const row = el('div', 'ah-line');
     row.appendChild(el('span', 'rlab', {top: 'верх', mid: 'средняя', bot: 'низ'}[ln]));
     orderCards(h[ln]).forEach(c => {
@@ -2554,7 +2601,7 @@ function shownHands(){
   const d = state.deals.find(x => x.id === state.cur.dealId);
   return (d && d.hands) ? d.hands : state.cur.hands;
 }
-function resultHandHtml(i){ return handCardHtml(i, shownHands()[i], null); }
+function resultHandHtml(i){ return handCardHtml(i, shownHands()[i], null, shownHands()); }
 /* расклады сохранённой раздачи — для раскрытия в списке «Серия» */
 function dealHandsHtml(d){
   if (!Array.isArray(d.hands)) return '';
@@ -2567,7 +2614,7 @@ function dealHandsHtml(d){
     if (!hand || !(hand.top || hand.mid || hand.bot)) continue;
     const n = (hand.top || []).length + (hand.mid || []).length + (hand.bot || []).length;
     if (!n) continue;
-    h += handCardHtml(i, hand, sc[i] == null ? null : sc[i]);
+    h += handCardHtml(i, hand, sc[i] == null ? null : sc[i], d.hands);
   }
   if (!h) return '';
   const r = calculateDeal(d.hands);
