@@ -291,6 +291,8 @@ svg.chart{width:100%; height:auto; display:block;}
 .recog-bar.warn i{background:linear-gradient(90deg,#ffa94d,#ffd43b); box-shadow:0 0 10px rgba(255,169,77,.55)}
 .recog-bar.pulse i{animation:recogPulse 1.3s ease-in-out infinite}
 @keyframes recogPulse{50%{opacity:.68;}}
+.recog-now.flash{animation:recogFlash 1s ease-out; border-radius:8px}
+@keyframes recogFlash{0%{background:rgba(255,169,77,.38);} 100%{background:transparent;}}
 .recog-pct{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.65); letter-spacing:.3px; pointer-events:none}
 .recog-now{font-size:14px; font-weight:700; margin:2px 0 3px}
 .recog-sub{font-size:12px; color:var(--dim); margin-bottom:4px}
@@ -303,6 +305,7 @@ svg.chart{width:100%; height:auto; display:block;}
 .recog-steps li.cur .mdl{color:#9ecbff; font-weight:700}
 .recog-steps li.done{color:#63e6be}
 .recog-steps li.done .ico{color:#63e6be}
+.recog-steps li .why{flex:0 0 auto; font-size:11px; font-weight:700; color:#ffb86b; white-space:nowrap}
 @media (max-width:520px){
   .recog-steps li{flex-wrap:wrap; row-gap:1px}
   .recog-steps li .lbl{white-space:normal; flex:1 1 calc(100% - 28px); line-height:1.15}
@@ -780,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v113';
+const APP_VERSION = 'ofc-v114';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3906,15 +3909,17 @@ let lastRecognitionAlt = null;   // второй кадр серии: уйдёт
 
 /* Список ожидаемых шагов распознавания: номер, этап и модель (данные с сервера, p.steps).
    Пройденные — ✓, текущий — ▶ (подсвечен), ожидающие — номер серым. */
-function recogStepsHtml(steps, cur){
+function recogStepsHtml(steps, cur, probs){
   if (!steps || !steps.length) return '';
+  const pr = probs || {};
   let h = '';
   steps.forEach((s, i) => {
     const no = Number(s.no) || (i + 1);
     const isDone = cur && no < cur, isCur = cur && no === cur;
+    const why = isDone && pr[no] ? '<span class="why">' + escapeHtml(String(pr[no])) + '</span>' : '';
     h += '<li class="' + (isDone ? 'done' : (isCur ? 'cur' : '')) + '">' +
       '<span class="ico">' + (isDone ? '✓' : (isCur ? '▶' : String(no))) + '</span>' +
-      '<span class="lbl">' + escapeHtml(s.label || '') + '</span>' +
+      '<span class="lbl">' + escapeHtml(s.label || '') + '</span>' + why +
       '<span class="mdl">' + escapeHtml(s.model || '') + '</span></li>';
   });
   return h;
@@ -3929,6 +3934,7 @@ function renderRecogProgress(p, t0){
   const tr = Number(p && p.try) || 0;
   const mx = Number(p && p.max) || 5;
   const est = Number(p && p.step_est) || 9;
+  if (p && p.problems && tr > 0) recogStepProb[tr] = p.problems;   // почему ступень не подошла
   // Сервер шлёт снимок счётчиков только в начале и конце ступени (p.seconds —
   // всего с начала, p.step_seconds — в текущей ступени). Раньше на втором шаге
   // step_seconds приходил 0 и брался фолбэк «0 для tr>1» — полоса схлопывалась
@@ -3948,8 +3954,27 @@ function renderRecogProgress(p, t0){
   if (msg){
     msg.innerHTML = tr < 1
       ? 'Подготовка: фото уходит на сервер распознавания…'
-      : 'Шаг ' + tr + ' из ' + mx + (stage ? ' — ' + escapeHtml(stage) : '') +
+      : (tr > 1 ? '<span class="badge warn">эскалация</span> ' : '') +
+        'Шаг ' + tr + ' из ' + mx + (stage ? ' — ' + escapeHtml(stage) : '') +
         (model ? ' · <b>' + escapeHtml(model) + '</b>' : '') + ' (~' + est + ' с)';
+  }
+  // Переход на следующую ступень должен быть заметным: заголовок окна, тост и вспышка
+  // строки статуса. Раньше текст просто менялся — со стороны это выглядело как «зависло».
+  const boxEl = $('modal-box');
+  const prevTr = boxEl && boxEl.dataset.recogTry ? Number(boxEl.dataset.recogTry) : 0;
+  if (boxEl && tr !== prevTr){
+    // проблемы, из-за которых ступень не подошла, — подписать в списке шагов
+    recogStepTry = tr;
+    boxEl.dataset.recogTry = String(tr);
+    const h2 = boxEl.querySelector('h2');
+    if (h2) h2.textContent = tr > 1
+      ? 'Распознаю — эскалация, шаг ' + tr + ' из ' + mx
+      : 'Распознаю расклады…';
+    if (tr > 1){
+      toast('<b>Эскалация</b>: шаг ' + tr + ' из ' + mx +
+        (stage ? ' — ' + escapeHtml(stage) : '') + (model ? ' · ' + escapeHtml(model) : ''));
+      if (msg){ msg.classList.remove('flash'); void msg.offsetWidth; msg.classList.add('flash'); }
+    }
   }
   if (esc){
     esc.textContent = (tr > 1 ? 'Эскалация: первый проход не дал чистого расклада'
@@ -3957,7 +3982,7 @@ function renderRecogProgress(p, t0){
       'всего ' + sec + ' с' + (p && p.verify ? ' · масти сверяет ' + p.verify : '');
   }
   if (stepsEl && p && p.steps){
-    const html = recogStepsHtml(p.steps, tr);
+    const html = recogStepsHtml(p.steps, tr, recogStepProb);
     if (stepsEl.dataset.sig !== html){ stepsEl.innerHTML = html; stepsEl.dataset.sig = html; }
   }
 }
@@ -3986,6 +4011,7 @@ async function waitJob(job, t0, onProgress, timeoutMs){
 }
 
 let recogBusy = false;      // идёт распознавание (второе «Снять» ждёт, а не плодит задачи)
+let recogStepProb = {}, recogStepTry = 0;   // проблемы пройденных ступеней (подпись в списке шагов)
 async function runRecognition(photo, altPhoto){
   // Одно распознавание за раз: повторный тап по «Снять», пока идёт эскалация,
   // запускал вторую задачу — окна и полосы перебивали друг друга, а RouterAI
@@ -3998,6 +4024,8 @@ async function runRecognition(photo, altPhoto){
     '<div id="recog-esc" class="recog-sub"></div>' +
     '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i><span class="recog-pct" id="recog-pct">0%</span></div>' +
     '<ol class="recog-steps" id="recog-steps"></ol>');
+  $('modal-box').dataset.recogTry = '0';
+  recogStepProb = {}; recogStepTry = 0;
   const t0 = Date.now();
   try {
     // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
