@@ -783,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v120';
+const APP_VERSION = 'ofc-v121';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2664,6 +2664,18 @@ function pairRowsHtml(pairs){
   });
   return h + '</div>';
 }
+/* накопленные очки по раздачам: cum[i] = [0, после 1-й, после 2-й, ...] */
+function seriesCum(deals, NS){
+  const cum = Array.from({length: NS}, () => [0]);
+  const totals = Array(NS).fill(0);
+  (deals || []).forEach(d => {
+    for (let i = 0; i < NS; i++){
+      totals[i] += (d.scores && d.scores[i]) || 0;
+      cum[i].push(totals[i]);
+    }
+  });
+  return cum;
+}
 /* статистика серии — в окне итогов раунда (места, очки за серию, среднее) */
 function seriesSummaryHtml(){
   const deals = state.deals || [];
@@ -2683,7 +2695,8 @@ function seriesSummaryHtml(){
   }
   return '<div id="modal-series-stats"><h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
     '<table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th class="num"><span class="thl">Очки</span></th></tr></thead>' +
-    '<tbody>' + rows + '</tbody></table></div>';
+    '<tbody>' + rows + '</tbody></table>' +
+    '<div id="modal-series-chart" style="margin-top:14px">' + renderChart(seriesCum(deals, NS)) + '</div></div>';
 }
 function showDealResult(autoScroll){
   const hands = shownHands();
