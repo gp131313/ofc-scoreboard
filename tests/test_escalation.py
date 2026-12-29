@@ -52,86 +52,90 @@ def check(name, cond, extra=''):
     if not cond:
         fails.append(name)
 
-# ── моки внешних вызовов ──
-srv._verify_suits = lambda im, pls, res, deck_limit, taken=None: (res, 0.0, [], [])
+# ── моки внешних вызовов (ofc-v106: первая ступень — консилиум из трёх моделей) ──
 srv.ask = lambda *a, **k: (_ for _ in ()).throw(AssertionError('ask не должен вызываться'))
 
-def run(whole_answers, crops_answer, taken=None, alt=None):
-    """whole_answers — список ответов для ступеней whole по очереди (dict lines / None),
+def run(cons_answers, crops_answer, taken=None, alt=None):
+    """cons_answers — список ответов _consensus_round по очереди (result в формате
+    recognize или None → «расклады не найдены»),
     crops_answer — (result, cost, warnings); alt — второй кадр серии (байты JPEG)."""
     calls = []
     imgs = []
-    wa = list(whole_answers)
+    ca = list(cons_answers)
 
-    def fake_whole(im, temperature=0, taken=None, model=None):
-        calls.append(('whole', model, temperature))
+    def fake_cons(im, taken=None, temperature=0):
+        calls.append(('consensus', temperature))
         imgs.append(im)
-        a = wa.pop(0) if wa else None
+        a = ca.pop(0) if ca else None
         if a is None:
-            return [], 0.01
-        return a, 0.01
+            return [], 0.01, [], [], {'models': []}
+        return a, 0.01, [], [], {'models': ['consensus'], 'votes': {}}
 
     def fake_crops(im, taken=None, temperature=0):
-        calls.append(('crops', srv.MODEL_PRO, temperature))
+        calls.append(('crops', temperature))
         return crops_answer
 
-    orig_w, orig_c = srv._whole_players, srv._recognize_crops
-    srv._whole_players, srv._recognize_crops = fake_whole, fake_crops
+    orig_c, orig_cr = srv._consensus_round, srv._recognize_crops
+    srv._consensus_round, srv._recognize_crops = fake_cons, fake_crops
     prog = []
     try:
         res = srv.recognize(jpeg(), taken=taken, progress=prog.append, alt_jpeg=alt)
     finally:
-        srv._whole_players, srv._recognize_crops = orig_w, orig_c
+        srv._consensus_round, srv._recognize_crops = orig_c, orig_cr
     run.imgs = imgs
     return res, prog, calls
 
-# T1: первая ступень чистая -> сразу готово, без эскалации
-good = whole_of(ph(0))
+# T1: первая ступень (консилиум) чистая -> сразу готово, без эскалации
+good = as_result(ph(0))
 res, prog, calls = run([good], ([], 0.0, []))
-check('T1 чистая первая ступень: tries=1, escalated=False, path whole',
-      res.get('tries') == 1 and res.get('escalated') is False and res.get('path') == 'whole', res)
+check('T1 чистая первая ступень: tries=1, escalated=False, path consensus',
+      res.get('tries') == 1 and res.get('escalated') is False and res.get('path') == 'consensus', res)
 check('T1b одна ступень, прогресс: 1 стадия', len(calls) == 1 and len(prog) >= 1, (calls, prog))
-check('T1c в ответе след лестницы: first_model/model/models/attempts/verify_model',
-      res.get('first_model') == srv.MODEL_TITLES.get(srv.MODEL)
-      and res.get('model') == srv.MODEL_TITLES.get(srv.MODEL)
-      and res.get('models') == [srv.MODEL_TITLES.get(srv.MODEL)]
+check('T1c в ответе след лестницы: first_model/model/models/attempts/verify_model = консилиум',
+      res.get('first_model') == srv.CONSENSUS_TITLE
+      and res.get('model') == srv.CONSENSUS_TITLE
+      and res.get('models') == [srv.CONSENSUS_TITLE]
       and [a.get('result') for a in (res.get('attempts') or [])] == ['ok']
-      and res.get('verify_model') == srv.MODEL_TITLES.get(srv.MODEL_VERIFY), res)
+      and res.get('verify_model') == srv.CONSENSUS_TITLE
+      and (res.get('consensus') or {}).get('models'), res)
+check('T1d шаги прогресса: 4 ступени, первая — консилиум',
+      len(prog[-1].get('steps') or []) == 4 and prog[-1]['steps'][0]['model'] == srv.CONSENSUS_TITLE
+      and prog[-1].get('verify') == srv.CONSENSUS_TITLE, prog[-1].get('steps'))
 
-# T2: дубль на первой ступени -> эскалация до 3-й (другая модель), там чисто
-bad = whole_of(ph(0), ph(0, bad_card=DECK[0]))     # дубль 2s в обеих руках? нет — одна рука с 2s
-dup1 = whole_of(ph(0), ph(13, bad_card=DECK[0]))   # вторая рука тоже с 2s -> дубль
-res, prog, calls = run([dup1, dup1, good], ([], 0.0, []))
-check('T2 дубль -> эскалация до другой модели: tries=3, escalated=True',
-      res.get('tries') == 3 and res.get('escalated') is True and res.get('path') == 'whole', res)
-check('T2b ступени: MODEL t0 -> MODEL t0.35 -> MODEL_ALT t0',
-      [c[1:] for c in calls] == [(srv.MODEL, 0.0), (srv.MODEL, 0.35), (srv.MODEL_ALT, 0.0)], calls)
+# T2: дубль на консилиуме -> повтор консилиума (t=0.35) -> кропы (pro), там чисто
+dup1 = as_result(ph(0), ph(13, bad_card=DECK[0]))   # вторая рука тоже с 2s -> дубль
+res, prog, calls = run([dup1, dup1], (as_result(ph(0), ph(13)), 0.5, []))
+check('T2 дубль -> эскалация до кропов: tries=3, escalated=True, path crops',
+      res.get('tries') == 3 and res.get('escalated') is True and res.get('path') == 'crops', res)
+check('T2b ступени: consensus t0 -> consensus t0.35 -> crops t0',
+      calls == [('consensus', 0.0), ('consensus', 0.35), ('crops', 0.0)], calls)
 check('T2c прогресс сообщает о проблемах и о попытках',
       any(p.get('problems') for p in prog) and prog[-1].get('try') == 3, prog)
 check('T2d в ответе нет проблем в руках', srv._problem_score(res['players'], 1, None) == 0, res['players'])
-check('T2e след лестницы: 2 ступени с проблемами, ответила другая модель',
+check('T2e след лестницы: 2 ступени с проблемами, ответили кропы',
       [a.get('result') for a in res['attempts']] == ['problems', 'problems', 'ok']
-      and res['model'] == srv.MODEL_TITLES.get(srv.MODEL_ALT)
-      and res['models'] == [srv.MODEL_TITLES.get(srv.MODEL)] * 2 + [srv.MODEL_TITLES.get(srv.MODEL_ALT)],
+      and res['model'] == srv.MODEL_TITLES.get(srv.MODEL_PRO)
+      and res['models'] == [srv.CONSENSUS_TITLE, srv.CONSENSUS_TITLE,
+                            srv.MODEL_TITLES.get(srv.MODEL_PRO)],
       res.get('attempts'))
 
-# T3: все ступени с проблемами -> вернуть лучшее + предупреждение, tries=5
-res, prog, calls = run([dup1, dup1, dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, ['дубль']))
-check('T3 лестница исчерпана: tries=5, escalated=True',
-      res.get('tries') == 5 and res.get('escalated') is True, res)
+# T3: все ступени с проблемами -> вернуть лучшее + предупреждение, tries=4
+res, prog, calls = run([dup1, dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, ['дубль']))
+check('T3 лестница исчерпана: tries=4, escalated=True',
+      res.get('tries') == 4 and res.get('escalated') is True, res)
 check('T3b в warnings есть предупреждение об эскалации',
       any('эскалация не дала чистого результата' in w for w in (res.get('warnings') or [])), res.get('warnings'))
-check('T3c ступени: 3 whole + 2 crops', len(calls) == 5 and calls[-1][0] == 'crops' and calls[-1][2] == 0.4, calls)
-check('T3d в attempts 5 записей, последняя — кропы с проблемами',
-      len(res['attempts']) == 5 and res['attempts'][-1].get('mode') == 'crops'
+check('T3c ступени: 2 consensus + 2 crops', len(calls) == 4 and calls[-1][0] == 'crops' and calls[-1][1] == 0.4, calls)
+check('T3d в attempts 4 записи, последняя — кропы с проблемами',
+      len(res['attempts']) == 4 and res['attempts'][-1].get('mode') == 'crops'
       and res['attempts'][-1].get('result') == 'problems' and (res['attempts'][-1].get('problems') or 0) > 0,
       res.get('attempts'))
 
-# T4: whole ничего не нашёл -> эскалация доходит до crops и там чистая рука
-res, prog, calls = run([None, None, None], (as_result(ph(0)), 0.5, []))
-check('T4 пустой whole -> crops чистая: tries=4, path crops',
-      res.get('tries') == 4 and res.get('path') == 'crops' and not srv._issues(res['players'], 1, None), res)
-check('T4b прогресс: 4 шага', prog[-1].get('try') == 4, prog)
+# T4: консилиум ничего не нашёл -> эскалация доходит до crops и там чистая рука
+res, prog, calls = run([None, None], (as_result(ph(0)), 0.5, []))
+check('T4 пустой консилиум -> crops чистая: tries=3, path crops',
+      res.get('tries') == 3 and res.get('path') == 'crops' and not srv._issues(res['players'], 1, None), res)
+check('T4b прогресс: 3 шага', prog[-1].get('try') == 3, prog)
 
 # T5: дубль в одной руке (2 одинаковые карты) — сразу проблема
 onehand_dup = {'position': 'bottom', 'top': ['2s', '2s', '3s'], 'mid': DECK[3:8], 'bot': DECK[8:13], 'bbox': [0, 0, 1, 1]}
@@ -148,21 +152,21 @@ check('T0 дедлайн: 1 ступень и остановка по време
       len(calls) == 1 and any('остановлена по времени' in w for w in (res.get('warnings') or [])), (calls, res))
 srv.ESC_DEADLINE = 120
 
-# TA: второй кадр серии — вторая ступень читает его (тот же запрос, другое фото)
+# TA: второй кадр серии — вторая ступень консилиума читает его (другое фото)
 ALT = jpeg(color=(20, 200, 60))
 res, prog, calls = run([dup1, good], ([], 0.0, []), alt=ALT)
 check('TA1 со вторым кадром: дубль на первом -> чисто на втором, tries=2',
-      res.get('tries') == 2 and res.get('path') == 'whole', res)
-check('TA2 вторая ступень — второй кадр серии (MODEL, t=0), без повтора t=0.35',
-      [c[1:] for c in calls] == [(srv.MODEL, 0.0), (srv.MODEL, 0.0)], calls)
-check('TA3 прогресс: подпись «второй кадр серии»', any('второй кадр' in (p.get('stage') or '') for p in prog), prog)
+      res.get('tries') == 2 and res.get('path') == 'consensus', res)
+check('TA2 вторая ступень — консилиум на втором кадре (t=0), без повтора t=0.35',
+      calls == [('consensus', 0.0), ('consensus', 0.0)], calls)
+check('TA3 прогресс: подпись «второй кадр»', any('второй кадр' in (p.get('stage') or '') for p in prog), prog)
 imgs = run.imgs
 check('TA4 вторая ступень получила именно второй кадр (цвет другой)',
       len(imgs) == 2 and imgs[0].getpixel((5, 5))[1] < 160 and imgs[1].getpixel((5, 5))[1] > 160,
       [im.getpixel((5, 5)) for im in imgs])
-res, prog, calls = run([dup1], (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, []), alt=b'\xff\xd8\x00\xff\x00')
-check('TA5 битый второй кадр — игнорируется, лестница старая (t=0.35)',
-      len(calls) >= 2 and calls[1][2] == 0.35, calls)
+res, prog, calls = run([dup1], (as_result(ph(0), ph(13)), 0.5, []), alt=b'\xff\xd8\x00\xff\x00')
+check('TA5 битый второй кадр — игнорируется, лестница без alt (повтор t=0.35)',
+      len(calls) >= 2 and calls[1][1] == 0.35, calls)
 
 # ── HTTP: /api/recognize/progress, /api/recognize/again ──
 th = lambda t: hashlib.sha256(t.encode()).hexdigest()

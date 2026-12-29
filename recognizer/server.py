@@ -38,9 +38,14 @@ BASE = 'https://routerai.ru/api/v1'
 MODEL = '~google/gemini-flash-latest'             # первая: Gemini Flash latest (сейчас 3.8 Flash); статистика серии: haiku ошибается заметно чаще
 MODEL_ALT = 'anthropic/claude-haiku-5.5'          # ступень «другая семья»: дешёвая (~0.04 ₽/фото), ~2-8 с (мышление выключено)
 MODEL_VERIFY = 'google/gemini-3.1-flash-lite'     # проверка мастей: второе чтение всего фото (~2 с, ~0.07 ₽)
-MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: bbox + кропы (медленно, дорого)
+MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: кропы на каждого (медленно, дорого)
+MODEL_QWEN = 'qwen/qwen3.8-flash'                  # третья семья в консилиуме: замер 29.12 на synth_o1 — 13/13, 16.6 с, 0.10 ₽
+CONSENSUS_MODELS = (MODEL, MODEL_ALT, MODEL_QWEN)  # три голоса разных семейств — основа консилиума
 MODEL_TITLES = {MODEL: 'Gemini Flash latest', MODEL_ALT: 'Claude Haiku 5.5',
-                MODEL_VERIFY: 'Gemini 3.1 Flash Lite', MODEL_PRO: 'Gemini 3.1 Pro (кропы)'}
+                MODEL_VERIFY: 'Gemini 3.1 Flash Lite',
+                MODEL_PRO: 'Gemini 3.1 Pro (кропы)', MODEL_QWEN: 'Qwen 3.8 Flash',
+                'consensus': 'консилиум: Gemini + Haiku + Qwen'}
+CONSENSUS_TITLE = MODEL_TITLES['consensus']
 # У haiku-5.5 «мышление» включено по умолчанию (adaptive thinking) и при max_tokens съедает
 # весь ответ: completion 3000-8000 токенов рассуждений, content пустой -> «в ответе модели
 # нет JSON», 20-180 с и до 1 ₽ за фото. Чтению карт рассуждения не нужны: с
@@ -57,16 +62,14 @@ REASONING_OFF = {MODEL_ALT: {'enabled': False}}
 def _escalation_ladder(has_alt):
     if has_alt:
         return [
-            ('whole', MODEL, 0.0, 'быстрый путь', False, 9),
-            ('whole', MODEL, 0.0, 'второй кадр серии', True, 9),
-            ('whole', MODEL_ALT, 0.0, 'другая модель', False, 5),
+            ('consensus', 'consensus', 0.0, 'три модели голосуют', False, 22),
+            ('consensus', 'consensus', 0.0, 'три модели, второй кадр', True, 22),
             ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
             ('crops', MODEL_PRO, 0.0, 'кропы на каждого, второй кадр', True, 25),
         ]
     return [
-        ('whole', MODEL, 0.0, 'быстрый путь', False, 9),
-        ('whole', MODEL, 0.35, 'быстрый путь, повтор', False, 9),
-        ('whole', MODEL_ALT, 0.0, 'другая модель', False, 5),
+        ('consensus', 'consensus', 0.0, 'три модели голосуют', False, 22),
+        ('consensus', 'consensus', 0.35, 'три модели, повтор', False, 22),
         ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
         ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False, 25),
     ]
@@ -212,7 +215,7 @@ def _recog_trace(res):
     """Поля следа лестницы для журнала: первая модель, модель-победитель, перебранные ступени."""
     return {'first_model': res.get('first_model'), 'model': res.get('model'),
             'models': res.get('models'), 'verify_model': res.get('verify_model'),
-            'attempts': res.get('attempts')}
+            'consensus': res.get('consensus'), 'attempts': res.get('attempts')}
 
 
 def log_event(rec):
@@ -284,7 +287,8 @@ def recognize_stats(days=30):
 
     return {'ok': True,
             'first_model_now': MODEL_TITLES.get(MODEL, MODEL),
-            'verify_now': MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY),
+            'verify_now': CONSENSUS_TITLE,
+            'consensus_models': [MODEL_TITLES.get(m, m) for m in CONSENSUS_MODELS],
             'ladder_alt': ladder(True), 'ladder_single': ladder(False),
             'all': _recog_agg(rows),
             'week': _recog_agg([r for r in rows if (r.get('ts') or '') >= week]),
@@ -790,79 +794,71 @@ def _ask_one_card(im, card_xy, step):
     return None if one == '??' else one
 
 
-def _reconcile_cards(im, cards, grid_cards):
-    """Сводит два чтения мастей карт (первое — haiku, второе — другая модель, оба по всему фото).
-    При расхождении решает по цвету пикселей карты, а если цвет не различает —
-    точечный переспрос по этой карте. Возвращает (новый cards, исправления, спорные)."""
+def _reconcile_multi(im, cards, readings):
+    """Сводит несколько чтений мастей (cards — базовое, readings — прочие голоса, каждый
+    список 13 карт в каноническом порядке, как в cards).
+    Голосование: вариант с двумя и более голосами принят сразу; если голоса разошлись
+    (1:1 или все разные) — решает цвет пикселей карты, а если и он не различает —
+    точечный переспрос. Если уверенный цвет ПРОТИВОРЕЧИТ принятому большинству —
+    переспрос крупным кропом. Возвращает (новый cards, исправления, спорные)."""
     W = im.size[0]
     step = _step_px(cards, W) or 40.0
     out, fixes, unsure = [], [], []
-    for (card, x, y), g in zip(cards, grid_cards):
-        if card == g:
-            out.append((card, x, y))
-            continue
-        red = _card_is_red(im, x, y, step)
-        a_red = card[1] in 'hd'
-        b_red = g[1] in 'hd'
-        pick = None
-        if red is not None and a_red != b_red:
-            pick = card if a_red == red else g
-        if pick is None:
-            third = _ask_one_card(im, (card, x, y), step)
-            if third and ((third[1] in 'hd') == red if red is not None else True):
-                pick = third
+    for j, (card, x, y) in enumerate(cards):
+        votes = [card]
+        for r in (readings or ()):
+            if r and len(r) == len(cards):
+                votes.append(r[j])
+        cnt = {}
+        for v in votes:
+            cnt[v] = cnt.get(v, 0) + 1
+        order = sorted(dict.fromkeys(votes), key=lambda v: (-cnt[v], votes.index(v)))
+        pick = order[0]
+        if cnt[pick] >= 2 and cnt[pick] < len(votes):
+            # 2 голоса против 1 (спор при консилиуме): решает ещё и цвет пикселей
+            red = _card_is_red(im, x, y, step)
+            if red is not None and (pick[1] in 'hd') != red:
+                third = _ask_one_card(im, (card, x, y), step)
+                if third and (third[1] in 'hd') == red:
+                    pick = third
+                else:
+                    unsure.append('/'.join(order))
+        elif cnt[pick] >= 2:
+            pass                       # единогласно — принято, переспрос не нужен
+        else:
+            # большинства нет — решает цвет, потом переспрос
+            red = _card_is_red(im, x, y, step)
+            if red is not None:
+                same = [v for v in order if (v[1] in 'hd') == red]
+                pick = same[0] if len(same) == 1 else None
             else:
-                pick = card            # не смогли решить — оставляем первое чтение
-                unsure.append(card + '/' + g)
+                pick = None
+            if pick is None:
+                third = _ask_one_card(im, (card, x, y), step)
+                if third and (red is None or (third[1] in 'hd') == red):
+                    pick = third
+                else:
+                    pick = card            # не смогли решить — оставляем базовое чтение
+                    unsure.append('/'.join(order))
         if pick != card:
             fixes.append({'from': card, 'to': pick})
         out.append((pick, x, y))
     return out, fixes, unsure
 
 
-def _verify_suits(im, pls, result, deck_limit, taken):
-    """Второе чтение мастей (всё фото, другая модель) + сверка с первым чтением.
-    Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
-    Правки применяются по одной карте; если правка создаёт дубль (карта уже есть в руке
-    или выложена другим игроком), спорную карту переспрашивают крупным кропом, а если
-    переспрос подтверждает дубль — переспрашивают вторую карту из пары. Запросы по разным
-    раскладам идут параллельно. Возвращает (result, cost, warnings, fixes)."""
-    def one(job):
-        i, p = job
-        cards = p.get('cards') or []
-        cost, warns, fixes, unsure, new_cards = 0.0, [], [], [], None
-        if len(cards) != 13:
-            return i, None, None, cost, warns, fixes, unsure
-        try:
-            # Оба чтения — в каноническом порядке (верх/середина/низ, слева направо),
-            # чтобы сравнивать позиционно.
-            canon = _cards_canon(cards)
-        except Exception:
-            return i, None, None, cost, warns, fixes, unsure
-        second, c = _verify_read(im, p)
-        cost += c
-        if not second:
-            warns.append('%s: второе чтение мастей не удалось' % p['position'])
-            return i, canon, None, cost, warns, fixes, unsure
-        new_cards, fixes, unsure = _reconcile_cards(im, canon, second)
-        return i, canon, new_cards, cost, warns, fixes, unsure
+def _reconcile_cards(im, cards, grid_cards):
+    """Сведение двух чтений (обёртка над _reconcile_multi для тестов и старого пути)."""
+    return _reconcile_multi(im, cards, [grid_cards])
 
-    jobs = list(enumerate(pls))
-    outs = []
-    if len(jobs) > 1:
-        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
-            outs = list(ex.map(one, jobs))
-    elif jobs:
-        outs = [one(jobs[0])]
 
-    cost = 0.0
-    warnings = []
-    fixes_all = []
-    for i, canon, new_cards, c, warns, fixes, unsure in outs:
-        cost += c
-        warnings += warns
-        if new_cards is None:
-            continue
+def _apply_fixes(im, pls, result, per, deck_limit, taken):
+    """Применяет предложенные карты (per: {индекс: (canon, new_cards, unsure)}) к раскладам
+    по одной карте: правка, создающая дубль (карта уже в руке или выложена другим игроком),
+    решается кроп-переспросом спорной карты, а если переспрос подтверждает дубль —
+    переспросом её пары. Возвращает (result, warnings, fixes)."""
+    warnings, fixes_all = [], []
+    for i in sorted(per):
+        canon, new_cards, unsure = per[i]
         p = pls[i]
         cur = list(canon)
         step = _step_px(cur, im.size[0]) or 40.0
@@ -890,7 +886,7 @@ def _verify_suits(im, pls, result, deck_limit, taken):
         for j in range(len(cur)):
             if j in done or new_cards[j][0] == cur[j][0]:
                 continue
-            # 1. правка из второго чтения — если дубля нет, применяем сразу
+            # 1. правка из свода голосов — если дубля нет, применяем сразу
             if apply(j, new_cards[j][0]):
                 continue
             # 2. дубль: переспрос спорной карты крупным кропом
@@ -929,7 +925,150 @@ def _verify_suits(im, pls, result, deck_limit, taken):
         p['cards'] = cur
         if unsure:
             warnings.append('%s: масть не подтверждена: %s' % (p['position'], ', '.join(unsure)))
+    return result, warnings, fixes_all
+
+
+def _verify_suits(im, pls, result, deck_limit, taken):
+    """Второе чтение мастей (всё фото, другая модель) + сверка с первым чтением.
+    Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
+    Правки применяются по одной карте; если правка создаёт дубль (карта уже есть в руке
+    или выложена другим игроком), спорную карту переспрашивают крупным кропом, а если
+    переспрос подтверждает дубль — переспрашивают вторую карту из пары. Запросы по разным
+    раскладам идут параллельно. Возвращает (result, cost, warnings, fixes).
+
+    С ofc-v106 основной путь — _consensus_round (три голоса); эта функция остаётся для
+    старого пути и тестов."""
+    def one(job):
+        i, p = job
+        cards = p.get('cards') or []
+        cost, warns, fixes, unsure, new_cards = 0.0, [], [], [], None
+        if len(cards) != 13:
+            return i, None, None, cost, warns, fixes, unsure
+        try:
+            # Оба чтения — в каноническом порядке (верх/середина/низ, слева направо),
+            # чтобы сравнивать позиционно.
+            canon = _cards_canon(cards)
+        except Exception:
+            return i, None, None, cost, warns, fixes, unsure
+        second, c = _verify_read(im, p)
+        cost += c
+        if not second:
+            warns.append('%s: второе чтение мастей не удалось' % p['position'])
+            return i, canon, None, cost, warns, fixes, unsure
+        new_cards, fixes, unsure = _reconcile_cards(im, canon, second)
+        return i, canon, new_cards, cost, warns, fixes, unsure
+
+    jobs = list(enumerate(pls))
+    outs = []
+    if len(jobs) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
+            outs = list(ex.map(one, jobs))
+    elif jobs:
+        outs = [one(jobs[0])]
+
+    cost = 0.0
+    warnings = []
+    per = {}
+    for i, canon, new_cards, c, warns, fixes, unsure in outs:
+        cost += c
+        warnings += warns
+        if new_cards is None:
+            continue
+        per[i] = (canon, new_cards, unsure)
+    result, w2, fixes_all = _apply_fixes(im, pls, result, per, deck_limit, taken)
+    warnings += w2
     return result, cost, warnings, fixes_all
+
+
+def _consensus_reads(im, taken=None, temperature=0):
+    """Консилиум, чтение: три модели разных семейств читают всё фото параллельно
+    (P_WHOLE). Возвращает (answers, cost, failed): answers — [(модель, pls в формате
+    _whole_players)], failed — [{model, error}]. Сеть не бросает — ошибки в failed."""
+    def one(m):
+        try:
+            pls, c = _whole_players(im, temperature=temperature, taken=taken, model=m)
+            return m, pls, c or 0.0, None
+        except Exception as e:
+            return m, None, 0.0, '%s: %s' % (type(e).__name__, e)
+
+    with ThreadPoolExecutor(max_workers=len(CONSENSUS_MODELS)) as ex:
+        rows = list(ex.map(one, CONSENSUS_MODELS))
+    answers, cost, failed = [], 0.0, []
+    for m, pls, c, err in rows:
+        cost += c
+        if err or not pls:
+            failed.append({'model': MODEL_TITLES.get(m, m), 'error': err or 'расклады не найдены'})
+            continue
+        answers.append((m, pls))
+    return answers, cost, failed
+
+
+def _consensus_round(im, taken=None, temperature=0):
+    """Консилиум: три модели читают фото, голосуют по каждой карте; спор решают цвет
+    пикселей и кроп-переспрос, дубли — _apply_fixes. Возвращает
+    (result, cost, warnings, fixes, info) — result в формате recognize['players']."""
+    t_start = time.time()
+    answers, cost, failed = _consensus_reads(im, taken=taken, temperature=temperature)
+    warnings = ['%s: чтение не удалось (%s)' % (f['model'], f['error'][:120]) for f in failed]
+    info = {'models': [MODEL_TITLES.get(m, m) for m, _ in answers],
+            'failed': failed, 'votes': {}, 'unsure': [], 'seconds': 0.0}
+    if not answers:
+        warnings.append('консилиум: ни одна модель не прочла фото')
+        info['seconds'] = round(time.time() - t_start, 1)
+        return [], cost, warnings, [], info
+
+    order = {m: k for k, m in enumerate(CONSENSUS_MODELS)}
+
+    def full(pls):
+        return [p for p in pls if p.get('lines') and len(p.get('cards') or []) == 13]
+
+    # базовое чтение — где больше полных раскладов (при равенстве — первое по CONSENSUS_MODELS)
+    base_m, base_pls = max(answers, key=lambda a: (len(full(a[1])), -order.get(a[0], 9)))
+    full_base = full(base_pls)
+    result = [{'position': p['position'], 'top': p['lines']['top'], 'mid': p['lines']['mid'],
+               'bot': p['lines']['bot'], 'bbox': p['bbox']} for p in full_base]
+    info['base'] = MODEL_TITLES.get(base_m, base_m)
+    if len(result) != len(base_pls):
+        warnings.append('консилиум: не у всех раскладов 13 карт')
+        info['seconds'] = round(time.time() - t_start, 1)
+        return result, cost, warnings, [], info
+
+    # голоса по раскладам: полные чтения других моделей той же позиции
+    others = [(m, full(pls)) for m, pls in answers if m != base_m]
+    per = {}
+    for i, p in enumerate(full_base):
+        try:
+            canon = _cards_canon(p['cards'])
+        except Exception:
+            warnings.append('%s: расклад не разобрать по линиям' % p['position'])
+            continue
+        extra, who = [], []
+        for m, pls in others:
+            cand = next((q for q in pls if q['position'] == p['position']), None)
+            if cand is None and len(full_base) == 1 and len(pls) == 1:
+                cand = pls[0]
+            if cand is not None and len(cand.get('cards') or []) == 13:
+                try:
+                    extra.append([c[0] for c in _cards_canon(cand['cards'])])
+                    who.append(MODEL_TITLES.get(m, m))
+                except Exception:
+                    pass
+        new_cards, fx, unsure = _reconcile_multi(im, canon, extra)
+        per[i] = (canon, new_cards, unsure)
+        # разногласие голосов: позиции, где варианты чтений разошлись (до свода)
+        disagree = sum(1 for j in range(len(canon))
+                       if len({canon[j][0]} | {e[j] for e in extra if len(e) == len(canon)}) > 1)
+        info['votes'][p['position']] = {'who': [MODEL_TITLES.get(base_m, base_m)] + who,
+                                        'disagree': disagree, 'fixes': fx, 'unsure': list(unsure)}
+        info['unsure'] += [p['position'] + ': ' + u for u in unsure]
+
+    if per:
+        result, w2, fixes = _apply_fixes(im, base_pls, result, per, 2 if len(result) > 4 else 1, taken)
+        warnings += w2
+    else:
+        fixes = []
+    info['seconds'] = round(time.time() - t_start, 1)
+    return result, cost, warnings, fixes, info
 
 
 def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
@@ -966,6 +1105,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
     tried = 0
     attempts = []        # пройденные ступени: [{no, model, label, mode, result, seconds}]
     win_model = {'m': ''}
+    consensus_box = {}
 
     def att(no, model, label, mode, result, step_t0, problems=None):
         """Запомнить попытку (ступень лестницы) для ответа и журнала."""
@@ -982,7 +1122,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         d['first_model'] = first_model
         d['models'] = [a['model'] for a in attempts]
         d['attempts'] = attempts
-        d['verify_model'] = MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY)
+        d['verify_model'] = CONSENSUS_TITLE
+        d['consensus'] = consensus_box.get('info')
         return d
 
     def cost_add(c):
@@ -999,7 +1140,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                       'model': MODEL_TITLES.get(model, model or ''),
                       'step_seconds': round(time.time() - (step_t0 or t0), 1),
                       'step_est': est or 9, 'steps': steps_list,
-                      'verify': MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY)})
+                      'verify': CONSENSUS_TITLE})
         except Exception:
             pass
 
@@ -1030,6 +1171,31 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         step_t0 = time.time()
         cur_im = im_alt if (use_alt and im_alt is not None) else im
         note(tried, label, None, model, est, step_t0)
+        if mode == 'consensus':
+            result, c, w2, fixes5, cinfo = _consensus_round(cur_im, taken=taken, temperature=temp)
+            consensus_box['info'] = cinfo
+            cost_add(c)
+            warnings.extend(w2)
+            if fixes5:
+                log_event({'event': 'suit_fixes', 'fixes': fixes5})
+            log_event({'event': 'consensus', 'attempt': tried, 'models': cinfo.get('models'),
+                       'failed': cinfo.get('failed'), 'votes': cinfo.get('votes'),
+                       'seconds': cinfo.get('seconds')})
+            if not result:
+                att(tried, model, label, mode, 'empty', step_t0)
+                continue
+            deck_limit = 2 if len(result) > 4 else 1
+            done, sc = clean_result(result, deck_limit, path='consensus', stage=label,
+                                    cur_im=cur_im, model=model)
+            if done:
+                att(tried, model, label, mode, 'ok', step_t0)
+                done['cost'] = round(cost_box[0], 2)
+                return _finish(done)
+            att(tried, model, label, mode, 'problems', step_t0, sc)
+            note(tried, label, 'проблем: %d' % sc, model, est, step_t0)
+            if best is None or sc < best[0]:
+                best = (sc, result, 'consensus', None, deck_limit)
+            continue
         if mode == 'whole':
             try:
                 pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model)
@@ -2387,7 +2553,7 @@ class Handler(BaseHTTPRequestHandler):
                 _job_set(job, try_=0, max_=5, stage='отправка фото', problems=None,
                          seconds=0.0, done=False,
                          steps=_ladder_steps(_escalation_ladder(alt is not None)),
-                         verify=MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY))
+                         verify=CONSENSUS_TITLE)
                 threading.Thread(target=_recognize_job_run, daemon=True,
                                  args=(job, raw, taken, alt, dev, t0,
                                        self.client_address[0])).start()
