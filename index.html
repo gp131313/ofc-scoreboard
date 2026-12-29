@@ -744,7 +744,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
-        <li><b>Gemini Flash latest</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini 3.1 Flash Lite). Параллельно то же фото читает локальная <b>Ферма Gemma 4 26B</b> — бесплатный третий голос при сверке мастей. ~8–15 с, ~0.2–0.5 ₽.</li>
+        <li><b>Gemini Flash latest</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini 3.1 Flash Lite). ~8–15 с, ~0.2–0.5 ₽.</li>
         <li><b>Консилиум трёх моделей</b> — Gemini Flash latest, Claude Haiku 5.5 и Qwen 3.8 Flash (три разных семейства) голосуют по второму кадру серии, если он есть, иначе перечитывают тот же кадр. ~20–40 с, ~0.8–1.2 ₽.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — то же по второму кадру серии.</li>
@@ -787,7 +787,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v122';
+const APP_VERSION = 'ofc-v123';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4033,7 +4033,7 @@ function renderRecogProgress(p, t0){
     esc.textContent = (tr > 1 ? 'Эскалация: первый проход не дал чистого расклада'
         + (p && p.problems ? ' (' + p.problems + ')' : '') + ' · ' : '') +
       'всего ' + sec + ' с' + (p && p.verify ? ' · масти сверяет ' + p.verify : '') +
-      (tr <= 1 ? ' · рядом читает локальная Ферма Gemma 4 26B (0 ₽)' : '');
+      (tr <= 1 && p && p.farm ? ' · рядом читает локальная Ферма Gemma 4 26B (0 ₽)' : '');
   }
   if (stepsEl && p && p.steps){
     const html = recogStepsHtml(p.steps, tr, recogStepProb);

@@ -1283,7 +1283,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                       'step_seconds': round(time.time() - (step_t0 or t0), 1),
                       'step_est': est or 9, 'steps': steps_list,
                       'verify': (CONSENSUS_TITLE if model == 'consensus'
-                                 else MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY))})
+                                 else MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY)),
+                      'farm': bool(farm_key())})
         except Exception:
             pass
 
@@ -1353,7 +1354,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             # Локальный голос фермы (бесплатно, 5-8 с) стартует ПАРАЛЛЕЛЬНО с облачным
             # чтением: к моменту сверки мастей он уже готов и даёт третий голос.
             fth = None
-            if step == 0:
+            if step == 0 and farm_key():
                 def _farm_job():
                     try:
                         fpls, fsec = _farm_players(cur_im, taken=taken)
