@@ -783,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v115';
+const APP_VERSION = 'ofc-v116';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2314,19 +2314,25 @@ function renderAllHands(){
         b.onclick = (e) => {
           e.stopPropagation();
           if (!canEdit(i)) return;
-          // тап по карте — меню: заменить на правильную (масть → ранг) или убрать
+          // тап по карте — меню: заменить на правильную (масть → ранг) или убрать.
+          // ВАЖНО: пока меню открыто, поллинг может принести новый state и пересоздать
+          // state.cur.hands — поэтому руку берём заново по индексу игрока, а не по захваченной ссылке h.
           pickCard(c, (nc) => {
             if (nc === c) return;
-            const k = h[ln].indexOf(c);
+            const H = state.cur.hands[i];
+            if (!H || !H[ln]) return;
+            const k = H[ln].indexOf(c);
             if (k < 0) return;
-            h[ln][k] = nc;
+            H[ln][k] = nc;
             handsChanged();
             pushFix({ target: i, line: ln, card: c, to: nc, action: 'edit' });
             save(); renderDeal();
             toast('Заменено: ' + cardText(c) + ' → ' + cardText(nc));
           }, () => {
-            const k = h[ln].indexOf(c);
-            if (k >= 0) h[ln].splice(k, 1);
+            const H = state.cur.hands[i];
+            if (!H || !H[ln]) return;
+            const k = H[ln].indexOf(c);
+            if (k >= 0) H[ln].splice(k, 1);
             handsChanged();
             pushFix({ target: i, line: ln, card: c, action: 'del' });
             save(); renderDeal();
@@ -2435,21 +2441,27 @@ function renderDeal(){
       b.dataset.card = c;
       b.onclick = (e) => {
         e.stopPropagation();
+        // пока меню открыто, пришедший state может пересоздать руки — замыкаемся на индекс игрока
+        const pi = state.cur.active;
         // тап по карте — меню: заменить на правильную (масть → ранг) или убрать
         pickCard(c, (nc) => {
           if (nc === c) return;
-          const idx = h[ln].indexOf(c);
+          const H = state.cur.hands[pi];
+          if (!H || !H[ln]) return;
+          const idx = H[ln].indexOf(c);
           if (idx < 0) return;
-          h[ln][idx] = nc;
+          H[ln][idx] = nc;
           handsChanged();
-          pushFix({ target: state.cur.active, line: ln, card: c, to: nc, action: 'edit' });
+          pushFix({ target: pi, line: ln, card: c, to: nc, action: 'edit' });
           state.cur.line = ln; save(); renderDeal();
           toast('Заменено: ' + cardText(c) + ' → ' + cardText(nc));
         }, () => {
-          const idx = h[ln].indexOf(c);
-          if (idx >= 0) h[ln].splice(idx, 1);
+          const H = state.cur.hands[pi];
+          if (!H || !H[ln]) return;
+          const idx = H[ln].indexOf(c);
+          if (idx >= 0) H[ln].splice(idx, 1);
           handsChanged();
-          pushFix({ target: state.cur.active, line: ln, card: c, action: 'del' });
+          pushFix({ target: pi, line: ln, card: c, action: 'del' });
           state.cur.line = ln; save(); renderDeal();
         }, 'Карта в раскладе');
       };
@@ -2462,10 +2474,13 @@ function renderDeal(){
       se.onclick = (e) => {
         e.stopPropagation();
         state.cur.line = ln;
+        const pi = state.cur.active;
         pickCard(null, (nc) => {
-          h[ln].push(nc);
+          const H = state.cur.hands[pi];
+          if (!H || !H[ln]) return;
+          H[ln].push(nc);
           handsChanged();
-          pushFix({ target: state.cur.active, line: ln, card: nc, action: 'add' });
+          pushFix({ target: pi, line: ln, card: nc, action: 'add' });
           save(); renderDeal();
           toast('Добавлено: ' + cardText(nc));
         }, null, 'Новая карта · ' + lineWord(ln));
