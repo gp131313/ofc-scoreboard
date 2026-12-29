@@ -68,9 +68,10 @@ bw = st['by_win_model']
 check('S6 разбивка по модели-победителю: pro 1, FM 2, haiku 1 (старые не учтены)',
       bw.get(PRO, {}).get('n') == 1 and bw.get(FM, {}).get('n') == 2
       and bw.get(HA, {}).get('n') == 1 and 'не записано' not in bw, bw)
-check('S7 лестница в ответе: 4 ступени (v106), первая — консилиум из трёх моделей',
-      len(st['ladder_alt']) == 4 and st['ladder_alt'][0]['model'] == srv.CONSENSUS_TITLE
-      and st['first_model_now'] == FM and st['verify_now'] == srv.CONSENSUS_TITLE
+check('S7 лестница в ответе: 4 ступени, первая — одна Gemini Flash (whole), вторая — консилиум',
+      len(st['ladder_alt']) == 4 and st['ladder_alt'][0]['model'] == FM
+      and st['ladder_alt'][1]['model'] == srv.CONSENSUS_TITLE
+      and st['first_model_now'] == FM and st['verify_now'] == srv.MODEL_TITLES.get(srv.MODEL_VERIFY)
       and st.get('consensus_models') == ['Gemini Flash latest', 'Claude Haiku 5.5', 'Qwen 3.8 Flash'],
       (st.get('ladder_alt'), st.get('consensus_models')))
 check('S8 средняя цена и время считаются', st['today']['avg_cost'] == 0.53 and st['today']['avg_seconds'] == 14.4,

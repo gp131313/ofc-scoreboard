@@ -60,16 +60,19 @@ REASONING_OFF = {MODEL_ALT: {'enabled': False}}
 # Если клиент прислал второй кадр серии — со 2-й ступени читаем его (другой момент,
 # другой смаз/блик), иначе остаётся повтор с temperature.
 def _escalation_ladder(has_alt):
+    # 29.12.2026 (решение владельца): первая ступень снова — одна модель на всё фото
+    # (медиана 18 с и 0.17 ₽ против 24 с и 0.88 ₽ у консилиума); консилиум трёх
+    # моделей остаётся второй ступенью — только когда первое чтение дало проблему.
     if has_alt:
         return [
-            ('consensus', 'consensus', 0.0, 'три модели голосуют', False, 22),
-            ('consensus', 'consensus', 0.0, 'три модели, второй кадр', True, 22),
+            ('whole', MODEL, 0.0, 'одна модель читает всё фото', False, 14),
+            ('consensus', 'consensus', 0.0, 'консилиум трёх моделей, второй кадр', True, 22),
             ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
             ('crops', MODEL_PRO, 0.0, 'кропы на каждого, второй кадр', True, 25),
         ]
     return [
-        ('consensus', 'consensus', 0.0, 'три модели голосуют', False, 22),
-        ('consensus', 'consensus', 0.35, 'три модели, повтор', False, 22),
+        ('whole', MODEL, 0.0, 'одна модель читает всё фото', False, 14),
+        ('consensus', 'consensus', 0.35, 'консилиум трёх моделей, повтор', False, 22),
         ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
         ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False, 25),
     ]
@@ -287,7 +290,7 @@ def recognize_stats(days=30):
 
     return {'ok': True,
             'first_model_now': MODEL_TITLES.get(MODEL, MODEL),
-            'verify_now': CONSENSUS_TITLE,
+            'verify_now': MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY),
             'consensus_models': [MODEL_TITLES.get(m, m) for m in CONSENSUS_MODELS],
             'ladder_alt': ladder(True), 'ladder_single': ladder(False),
             'all': _recog_agg(rows),
@@ -1138,7 +1141,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         d['first_model'] = first_model
         d['models'] = [a['model'] for a in attempts]
         d['attempts'] = attempts
-        d['verify_model'] = CONSENSUS_TITLE
+        d['verify_model'] = (CONSENSUS_TITLE if any(a.get('mode') == 'consensus' for a in attempts)
+                             else MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY))
         d['consensus'] = consensus_box.get('info')
         return d
 
@@ -1156,7 +1160,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                       'model': MODEL_TITLES.get(model, model or ''),
                       'step_seconds': round(time.time() - (step_t0 or t0), 1),
                       'step_est': est or 9, 'steps': steps_list,
-                      'verify': CONSENSUS_TITLE})
+                      'verify': (CONSENSUS_TITLE if model == 'consensus'
+                                 else MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY))})
         except Exception:
             pass
 
