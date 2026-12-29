@@ -350,6 +350,7 @@ P_WHOLE = """Фото стола для китайского покера (OFC).
 P_ONE = """На фрагменте фото — одна игральная карта из колоды (расклад китайского покера, карта может быть чуть повёрнута).
 Назови её ранг и масть. Обозначения: ранг 2..9,T,J,Q,K,A; масть s=пики, h=червы, d=бубны, c=трефы.
 Масть определяй по форме значка: пики — остроконечная фигура с ножкой, трефы — трилистник, червы — сердце, бубны — ромб.
+Пики и трефы обе чёрные — их различай только по форме: у пики верх ОСТРЫЙ (один треугольный кончик, ниже два острых крыла), у трефы сверху КРУГЛЫЙ лепесток и два круглых по бокам (форма клевера). Пика — одна вытянутая острая фигура, трефа — три круглые доли.
 Ответь ТОЛЬКО JSON: {"c":"Ah"}."""
 
 
@@ -660,6 +661,18 @@ def _problem_score(pls, deck_limit, taken=None, unsure=0):
     return n
 
 
+def _unsure_from_warnings(ws):
+    """Сколько карт в предупреждениях «масть не подтверждена: A/B, C/D»."""
+    n = 0
+    for w in (ws or ()):
+        k = w.find('масть не подтверждена:')
+        if k < 0:
+            continue
+        tail = w[k + len('масть не подтверждена:'):].strip()
+        n += len([x for x in tail.split(',') if x.strip()])
+    return n
+
+
 def _parse_whole(txt):
     """Разбор ответа P_WHOLE в список раскладов ({position, lines, cards, bbox}).
     Общий для облачного чтения и локального голоса фермы."""
@@ -856,25 +869,41 @@ def _verify_read(im, p):
         return None, c
 
 
-def _ask_one_card(im, card_xy, step):
-    """Точечный переспрос по одной спорной карте (крупный кроп). Возвращает card | None."""
+def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55):
+    """Точечный переспрос по одной спорной карте (крупный кроп). Возвращает card | None.
+
+    Чёрные масти (s/c) цвет пикселей не различает — для них решает только форма значка,
+    а слабая модель (MODEL_VERIFY) на кропе путает пики и трефы. Поэтому ответ по чёрной
+    масти (и пустой ответ) уточняется сильной моделью (MODEL_PRO) на кропе крупнее."""
     _, x, y = card_xy
     W, H = im.size
     cx, cy = x / 1000.0 * W, y / 1000.0 * H
-    half = max(step * 0.55, 12.0)
+    half = max(step * pad, 12.0)
     box = (max(0, int(cx - half)), max(0, int(cy - half)),
            min(W, int(cx + half)), min(H, int(cy + half)))
     if box[2] - box[0] < 4 or box[3] - box[1] < 4:
         return None
-    try:
-        tile = im.crop(box).resize((360, 360))
-        txt, _c = ask([{'type': 'text', 'text': P_ONE}, img_block(tile, 600)], max_tokens=300,
-                      model=MODEL_VERIFY)
-        obj = parse_json(txt)
-        one = norm_card(obj.get('c')) if isinstance(obj, dict) else '??'
-    except Exception:
-        return None
-    return None if one == '??' else one
+
+    def ask_one(m, px):
+        try:
+            tile = im.crop(box).resize((px, px))
+            txt, _c = ask([{'type': 'text', 'text': P_ONE}, img_block(tile, 600)], max_tokens=300,
+                          model=m)
+            obj = parse_json(txt)
+            one = norm_card(obj.get('c')) if isinstance(obj, dict) else '??'
+        except Exception:
+            return None
+        return None if one == '??' else one
+
+    used = model or MODEL_VERIFY
+    one = ask_one(used, tile_px)
+    if used == MODEL_PRO:
+        return one
+    if one is None:
+        return ask_one(MODEL_PRO, max(tile_px, 520))
+    if one[1] in 'sc':
+        return ask_one(MODEL_PRO, max(tile_px, 520)) or one
+    return one
 
 
 def _reconcile_multi(im, cards, readings):
@@ -1272,6 +1301,12 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             warnings.extend(w3)
             if fixes:
                 log_event({'event': 'suit_fixes', 'fixes': fixes})
+            # Неподтверждённая масть (голоса разошлись, цвет и переспрос не решили) —
+            # тоже проблема: ступень не положительная, лестница идёт дальше (консилиум,
+            # кропы Pro). Раньше такая карта молча оставалась с первой догадкой.
+            unc = _unsure_from_warnings(w3)
+            if unc:
+                return None, unc
         win_model['m'] = MODEL_TITLES.get(model, model or '')
         return {'ok': True, 'players': result, 'warnings': sorted(set(warnings)), 'path': path,
                 'tries': tried, 'escalated': tried > 2,
