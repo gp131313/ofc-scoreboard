@@ -84,16 +84,17 @@ def run(whole_answers, cons_answers, crops_answer, taken=None, alt=None):
         calls.append(('crops', temperature))
         return crops_answer
 
-    orig_w, orig_c, orig_cr, orig_v = (srv._whole_players, srv._consensus_round,
-                                       srv._recognize_crops, srv._verify_suits)
+    orig_w, orig_c, orig_cr, orig_v, orig_f = (srv._whole_players, srv._consensus_round,
+                                               srv._recognize_crops, srv._verify_suits, srv._farm_players)
     srv._whole_players, srv._consensus_round, srv._recognize_crops = fake_whole, fake_cons, fake_crops
-    srv._verify_suits = lambda im, pls, result, deck_limit, taken=None: (result, 0.01, [], [])
+    srv._verify_suits = lambda im, pls, result, deck_limit, taken=None, farm=None: (result, 0.01, [], [])
+    srv._farm_players = lambda im, taken=None, timeout=None: (_ for _ in ()).throw(RuntimeError('нет фермы'))
     prog = []
     try:
         res = srv.recognize(jpeg(), taken=taken, progress=prog.append, alt_jpeg=alt)
     finally:
         (srv._whole_players, srv._consensus_round, srv._recognize_crops,
-         srv._verify_suits) = orig_w, orig_c, orig_cr, orig_v
+         srv._verify_suits, srv._farm_players) = orig_w, orig_c, orig_cr, orig_v, orig_f
     run.imgs = imgs
     return res, prog, calls
 
@@ -176,13 +177,16 @@ def cons_unsure(im, taken=None, temperature=0):
 def crops_ok(im, taken=None, temperature=0):
     calls_u.append(('crops', temperature))
     return as_result(ph(0)), 0.5, []
-orig_w, orig_c, orig_cr, orig_v = srv._whole_players, srv._consensus_round, srv._recognize_crops, srv._verify_suits
+orig_w, orig_c, orig_cr, orig_v, orig_f = (srv._whole_players, srv._consensus_round,
+                                           srv._recognize_crops, srv._verify_suits, srv._farm_players)
 srv._whole_players, srv._consensus_round, srv._recognize_crops = whole_dup, cons_unsure, crops_ok
-srv._verify_suits = lambda im, pls, result, deck_limit, taken=None: (result, 0.01, [], [])
+srv._verify_suits = lambda im, pls, result, deck_limit, taken=None, farm=None: (result, 0.01, [], [])
+srv._farm_players = lambda im, taken=None, timeout=None: (_ for _ in ()).throw(RuntimeError('нет фермы'))
 try:
     res_u = srv.recognize(jpeg(), taken=None, progress=None, alt_jpeg=None)
 finally:
-    srv._whole_players, srv._consensus_round, srv._recognize_crops, srv._verify_suits = orig_w, orig_c, orig_cr, orig_v
+    srv._whole_players, srv._consensus_round, srv._recognize_crops, srv._verify_suits, srv._farm_players = \
+        orig_w, orig_c, orig_cr, orig_v, orig_f
 check('T5i неподтверждённая масть на консилиуме -> эскалация до кропов', len(calls_u) == 3
       and calls_u[-1][0] == 'crops' and res_u.get('tries') == 3
       and [a.get('result') for a in (res_u.get('attempts') or [])] == ['problems', 'problems', 'ok'],

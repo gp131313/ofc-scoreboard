@@ -41,6 +41,15 @@ MODEL_VERIFY = 'google/gemini-3.1-flash-lite'     # проверка масте�
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: кропы на каждого (медленно, дорого)
 MODEL_QWEN = 'qwen/qwen3.8-flash'                  # третья семья в консилиуме: замер 29.12 на synth_o1 — 13/13, 16.6 с, 0.10 ₽
 CONSENSUS_MODELS = (MODEL, MODEL_ALT, MODEL_QWEN)  # три голоса разных семейств — основа консилиума
+# Локальный голос с фермы (GPU0, Gemma 4 26B-A4B с mmproj): бесплатный третий голос на
+# первой ступени — читает то же фото параллельно с облачной моделью (замер 29.12.2026:
+# 5-8 с, 0 ₽, 13/13 на 4 из 7 вариантов synth_o1, ошибки только s<->c — цвет не различает,
+# их решает кроп-переспрос). Ферма недоступна/ошибка — голос просто пропускается.
+FARM_BASE = (os.environ.get('OFC_FARM_BASE') or 'http://192.168.1.221:8080/v1').rstrip('/')
+FARM_MODEL = os.environ.get('OFC_FARM_MODEL') or 'gemma-4-26B_q4_0-it'
+FARM_KEY_NAME = os.environ.get('OFC_FARM_KEY_NAME') or 'HERMES_CUSTOM_FARM_API_KEY'
+FARM_TIMEOUT = int(os.environ.get('OFC_FARM_TIMEOUT') or 45)
+FARM_TITLE = 'Ферма Gemma 4 26B'
 MODEL_TITLES = {MODEL: 'Gemini Flash latest', MODEL_ALT: 'Claude Haiku 5.5',
                 MODEL_VERIFY: 'Gemini 3.1 Flash Lite',
                 MODEL_PRO: 'Gemini 3.1 Pro (кропы)', MODEL_QWEN: 'Qwen 3.8 Flash',
@@ -360,6 +369,25 @@ def api_key():
                        + KEY_NAME + ' в ' + ENV_PATH)
 
 
+def farm_key():
+    """Ключ локальной модели фермы: FARM_API_KEY в окружении, потом FARM_KEY_NAME в ENV_PATH.
+    Пусто — локальный голос выключен (это не ошибка распознавания)."""
+    v = (os.environ.get('FARM_API_KEY') or '').strip()
+    if v:
+        return v
+    if os.path.exists(ENV_PATH):
+        try:
+            with open(ENV_PATH, encoding='utf-8') as f:
+                for line in f:
+                    if line.startswith(FARM_KEY_NAME + '='):
+                        v = line.split('=', 1)[1].strip().strip('"').strip("'")
+                        if v:
+                            return v
+        except Exception:
+            return ''
+    return ''
+
+
 def norm_card(c):
     """'10h'/'10♥'/'Th'/'th' -> 'Th'. Непонятное -> '??'."""
     if not isinstance(c, str):
@@ -632,10 +660,9 @@ def _problem_score(pls, deck_limit, taken=None, unsure=0):
     return n
 
 
-def _whole_players(im, temperature=0, taken=None, model=None):
-    """Один запрос: все расклады и все карты с координатами (P_WHOLE)."""
-    txt, c = ask([{'type': 'text', 'text': P_WHOLE + taken_hint(taken)}, img_block(im, 1200)],
-                 max_tokens=8000, temperature=temperature, model=model)
+def _parse_whole(txt):
+    """Разбор ответа P_WHOLE в список раскладов ({position, lines, cards, bbox}).
+    Общий для облачного чтения и локального голоса фермы."""
     obj = parse_json(txt)
     players = obj.get('players') if isinstance(obj, dict) else None
     out = []
@@ -662,7 +689,59 @@ def _whole_players(im, temperature=0, taken=None, model=None):
             except Exception:
                 lines = None
         out.append({'position': pos, 'lines': lines, 'cards': cards, 'bbox': _bbox_pct(p.get('bbox') or [])})
-    return out, c
+    return out
+
+
+def _whole_players(im, temperature=0, taken=None, model=None):
+    """Один запрос: все расклады и все карты с координатами (P_WHOLE)."""
+    txt, c = ask([{'type': 'text', 'text': P_WHOLE + taken_hint(taken)}, img_block(im, 1200)],
+                 max_tokens=8000, temperature=temperature, model=model)
+    return _parse_whole(txt), c
+
+
+def _farm_players(im, taken=None, timeout=None):
+    """Локальное чтение фото фермой (Gemma 4 26B-A4B с mmproj) — бесплатный третий голос.
+    Возвращает (pls в формате _whole_players, секунды). Бросает при недоступности/ошибке —
+    вызывающий просто пропускает голос (распознавание не ломается)."""
+    k = farm_key()
+    if not k:
+        raise RuntimeError('нет ключа фермы (%s)' % FARM_KEY_NAME)
+    body = {'model': FARM_MODEL, 'max_tokens': 8000, 'temperature': 0,
+            'chat_template_kwargs': {'enable_thinking': False},   # gemma 4 иначе думает в reasoning
+            'messages': [{'role': 'user', 'content': [
+                {'type': 'text', 'text': P_WHOLE + taken_hint(taken)},
+                img_block(im, 1200)]}]}
+    req = urllib.request.Request(FARM_BASE + '/chat/completions', data=json.dumps(body).encode(),
+                                 headers={'Authorization': 'Bearer ' + k,
+                                          'Content-Type': 'application/json'})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=timeout or FARM_TIMEOUT) as r:
+        d = json.load(r)
+    ch = d['choices'][0]
+    txt = ch['message'].get('content') or ''
+    if not txt.strip():
+        raise ValueError('пустой ответ фермы (finish_reason=%s)' % ch.get('finish_reason'))
+    return _parse_whole(txt), round(time.time() - t0, 1)
+
+
+def _farm_canon_for(p, farm):
+    """Канон карт расклада p по данным фермы (выбор по IoU bbox, как в _verify_read).
+    None — ферма не дала полного (13 карт) расклада для этой позиции."""
+    if not farm:
+        return None
+    best = None
+    for q in farm:
+        if not q.get('lines') or len(q.get('cards') or []) != 13:
+            continue
+        iou = _bbox_iou(q.get('bbox') or [], p.get('bbox') or [])
+        if best is None or iou > best[0]:
+            best = (iou, q)
+    if best is None:
+        return None
+    try:
+        return [c0 for c0, _x, _y in _cards_canon(best[1]['cards'])]
+    except Exception:
+        return None
 
 
 # ─────────── верификация мастей: второе чтение всего фото + цвет пикселей ───────────
@@ -939,7 +1018,7 @@ def _apply_fixes(im, pls, result, per, deck_limit, taken):
     return result, warnings, fixes_all
 
 
-def _verify_suits(im, pls, result, deck_limit, taken):
+def _verify_suits(im, pls, result, deck_limit, taken, farm=None):
     """Второе чтение мастей (всё фото, другая модель) + сверка с первым чтением.
     Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
     Правки применяются по одной карте; если правка создаёт дубль (карта уже есть в руке
@@ -947,8 +1026,9 @@ def _verify_suits(im, pls, result, deck_limit, taken):
     переспрос подтверждает дубль — переспрашивают вторую карту из пары. Запросы по разным
     раскладам идут параллельно. Возвращает (result, cost, warnings, fixes).
 
-    С ofc-v106 основной путь — _consensus_round (три голоса); эта функция остаётся для
-    старого пути и тестов."""
+    farm — данные локального голоса фермы (_farm_players): бесплатный третий голос рядом с
+    облачным verify; при 2:1 (облако+verify+ферма) большинство решает без переспроса, а
+    ошибки фермы s<->c как раз и снимаются большинством или кроп-переспросом."""
     def one(job):
         i, p = job
         cards = p.get('cards') or []
@@ -965,8 +1045,13 @@ def _verify_suits(im, pls, result, deck_limit, taken):
         cost += c
         if not second:
             warns.append('%s: второе чтение мастей не удалось' % p['position'])
+        readings = [second] if second else []
+        farm_cards = _farm_canon_for(p, farm)
+        if farm_cards:
+            readings.append(farm_cards)
+        if not readings:
             return i, canon, None, cost, warns, fixes, unsure
-        new_cards, fixes, unsure = _reconcile_cards(im, canon, second)
+        new_cards, fixes, unsure = _reconcile_multi(im, canon, readings)
         return i, canon, new_cards, cost, warns, fixes, unsure
 
     jobs = list(enumerate(pls))
@@ -1125,6 +1210,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
     attempts = []        # пройденные ступени: [{no, model, label, mode, result, seconds}]
     win_model = {'m': ''}
     consensus_box = {}
+    farm_box = {}        # локальный голос фермы: {pls, seconds} | {error}
 
     def att(no, model, label, mode, result, step_t0, problems=None):
         """Запомнить попытку (ступень лестницы) для ответа и журнала."""
@@ -1144,6 +1230,13 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         d['verify_model'] = (CONSENSUS_TITLE if any(a.get('mode') == 'consensus' for a in attempts)
                              else MODEL_TITLES.get(MODEL_VERIFY, MODEL_VERIFY))
         d['consensus'] = consensus_box.get('info')
+        fb = farm_box
+        if fb:
+            d['farm'] = {'model': FARM_TITLE,
+                         'ok': bool(fb.get('pls')),
+                         'seconds': fb.get('seconds'),
+                         'players': sum(1 for q in (fb.get('pls') or []) if q.get('lines')),
+                         'error': fb.get('error')}
         return d
 
     def cost_add(c):
@@ -1166,14 +1259,15 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
             pass
 
     def clean_result(result, deck_limit, pls=None, path='whole', stage='', cur_im=None, model=None,
-                     extra=0):
+                     extra=0, farm=None):
         """0 проблем -> верификация мастей и готовый ответ; иначе None.
-        extra — дополнительные проблемы, которых не видно по картам (напр. неподтверждённая масть)."""
+        extra — дополнительные проблемы, которых не видно по картам (напр. неподтверждённая масть).
+        farm — локальный голос фермы (третий голос при сверке мастей на ступени whole)."""
         sc = _problem_score(result, deck_limit, taken, extra)
         if sc:
             return None, sc
         if path == 'whole':
-            result, c3, w3, fixes = _verify_suits(cur_im or im, pls, result, deck_limit, taken)
+            result, c3, w3, fixes = _verify_suits(cur_im or im, pls, result, deck_limit, taken, farm=farm)
             cost_add(c3)
             warnings.extend(w3)
             if fixes:
@@ -1221,6 +1315,21 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 best = (sc, result, 'consensus', None, deck_limit)
             continue
         if mode == 'whole':
+            # Локальный голос фермы (бесплатно, 5-8 с) стартует ПАРАЛЛЕЛЬНО с облачным
+            # чтением: к моменту сверки мастей он уже готов и даёт третий голос.
+            fth = None
+            if step == 0:
+                def _farm_job():
+                    try:
+                        fpls, fsec = _farm_players(cur_im, taken=taken)
+                        farm_box.update(pls=fpls, seconds=fsec)
+                        log_event({'event': 'farm_read', 'seconds': fsec, 'players': len(fpls),
+                                   'full': sum(1 for q in fpls if q.get('lines'))})
+                    except Exception as e:
+                        farm_box['error'] = '%s: %s' % (type(e).__name__, e)
+                        log_event({'event': 'farm_error', 'error': farm_box['error']})
+                fth = threading.Thread(target=_farm_job, daemon=True)
+                fth.start()
             try:
                 pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model)
             except Exception as e:
@@ -1231,6 +1340,9 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 att(tried, model, label, mode, 'error', step_t0)
                 continue
             cost_add(c)
+            if fth is not None:
+                fth.join(max(0.5, FARM_TIMEOUT - (time.time() - step_t0)))
+            farm_pls = farm_box.get('pls')
             if not pls:
                 warnings.append(label + ': расклады не найдены')
                 att(tried, model, label, mode, 'empty', step_t0)
@@ -1244,7 +1356,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 continue
             deck_limit = 2 if len(result) > 4 else 1
             done, sc = clean_result(result, deck_limit, pls=pls, path='whole', stage=label, cur_im=cur_im,
-                                    model=model)
+                                    model=model, farm=farm_pls)
             if done:
                 att(tried, model, label, mode, 'ok', step_t0)
                 done['cost'] = round(cost_box[0], 2)
