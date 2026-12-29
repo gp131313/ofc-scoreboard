@@ -144,6 +144,30 @@ check('T5b дубль с taken даёт проблему', srv._problem_score([p
 check('T5c чистая рука — 0 проблем', srv._problem_score([ph(0)], 1, []) == 0)
 short = dict(ph(0)); short['bot'] = short['bot'][:4]
 check('T5d неполный расклад — проблема', srv._problem_score([short], 1, None) >= 13)
+check('T5h неподтверждённая масть — проблема для эскалации',
+      srv._problem_score([ph(0)], 1, None, 1) == 1
+      and srv._problem_score([ph(0)], 1, None, 0) == 0)
+
+# T5i: консилиум дал все 13 карт, но одну масть не подтвердил (unsure_count) — это проблема,
+# лестница продолжается до кропов (жалоба 29.12: «эскалация не произошла, масть неверная»)
+calls_u = []
+def cons_unsure(im, taken=None, temperature=0):
+    calls_u.append(('consensus', temperature))
+    return as_result(ph(0)), 0.01, ['bottom: масть не подтверждена: Qs/Qh'], [], \
+        {'models': ['consensus'], 'votes': {}, 'unsure_count': 1}
+def crops_ok(im, taken=None, temperature=0):
+    calls_u.append(('crops', temperature))
+    return as_result(ph(0)), 0.5, []
+orig_c, orig_cr = srv._consensus_round, srv._recognize_crops
+srv._consensus_round, srv._recognize_crops = cons_unsure, crops_ok
+try:
+    res_u = srv.recognize(jpeg(), taken=None, progress=None, alt_jpeg=None)
+finally:
+    srv._consensus_round, srv._recognize_crops = orig_c, orig_cr
+check('T5i неподтверждённая масть -> эскалация до кропов', len(calls_u) == 3
+      and calls_u[-1][0] == 'crops' and res_u.get('tries') == 3
+      and [a.get('result') for a in (res_u.get('attempts') or [])] == ['problems', 'problems', 'ok'],
+      (calls_u, res_u.get('attempts')))
 
 # T6: дедлайн по времени — после первой ступени эскалация не продолжается
 srv.ESC_DEADLINE = 0

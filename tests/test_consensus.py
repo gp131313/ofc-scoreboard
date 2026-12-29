@@ -96,6 +96,16 @@ out, fixes, unsure = srv._reconcile_multi(im, [('Ah',) + CARDS[0][1:]] + CARDS[1
 check('1e переспрос не ответил -> базовое чтение, unsure', out[0][0] == 'Ah' and not fixes
       and len(unsure) == 1 and unsure[0].startswith('Ah/'), (out[:1], fixes, unsure))
 
+# 1f: 2:1, цвет уверенно против большинства, переспрос молчит -> берём единственный
+# вариант нужного цвета (цвет пикселей надёжнее голосов), без unsure
+srv._card_is_red = lambda *a: True          # красная
+srv._ask_one_card = fake_ask
+out, fixes, unsure = srv._reconcile_multi(im, [('As',) + CARDS[0][1:]] + CARDS[1:],
+                                          [['As'] + NAMES[1:], ['Ad'] + NAMES[1:]])
+check('1f 2:1 цвет против большинства, переспрос молчит -> единственный красный (Ad)',
+      out[0][0] == 'Ad' and fixes == [{'from': 'As', 'to': 'Ad'}] and not unsure,
+      (out[:1], fixes, unsure))
+
 srv._card_is_red, srv._ask_one_card, srv._step_px = saved
 
 # ── 2. _consensus_round: три модели голосуют по фото ───────────────────────────
@@ -157,6 +167,8 @@ check('2e упавшая модель в failed, голосуют две', info[
 check('2f две модели разошлись: цвет None -> переспрос (мок None) -> базовое чтение + unsure',
       res[0]['top'][0] == 'Ah' and any('масть не подтверждена' in w for w in warns)
       and info['unsure'], (res[0]['top'][:2], warns, info['unsure']))
+check('2f2 неуверенные масти попадают в info.unsure_count (повод для эскалации)',
+      info.get('unsure_count', 0) >= 1, info)
 
 # 2g: все модели упали — пустой result, предупреждение
 (res, cost, warns, fixes, info), called = run_round({srv.MODEL: NAMES, srv.MODEL_ALT: NAMES,

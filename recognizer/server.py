@@ -603,10 +603,11 @@ def _issues(pls, deck_limit, taken=None):
     return bad
 
 
-def _problem_score(pls, deck_limit, taken=None):
-    """Число бед в результате: '??' + дубли сверх лимита колод (с учётом taken).
+def _problem_score(pls, deck_limit, taken=None, unsure=0):
+    """Число бед в результате: '??' + дубли сверх лимита колод (с учётом taken)
+    + unsure — карты, масть которых не подтвердили голоса/цвет/переспрос.
     0 — положительный результат (эскалацию можно останавливать)."""
-    n = 0
+    n = 0 if not unsure else int(unsure)
     if not pls:
         return 1000              # ни одного расклада — не положительный результат
     for pl in pls:
@@ -822,7 +823,14 @@ def _reconcile_multi(im, cards, readings):
                 if third and (third[1] in 'hd') == red:
                     pick = third
                 else:
-                    unsure.append('/'.join(order))
+                    # цвет пикселей уверенно против большинства, а переспрос не помог:
+                    # если среди голосов ровно один вариант нужного цвета — берём его
+                    # (оставлять заведомо противоречащую цвету масть незачем)
+                    same = [v for v in order if (v[1] in 'hd') == red]
+                    if len(same) == 1:
+                        pick = same[0]
+                    else:
+                        unsure.append('/'.join(order))
         elif cnt[pick] >= 2:
             pass                       # единогласно — принято, переспрос не нужен
         else:
@@ -1067,6 +1075,14 @@ def _consensus_round(im, taken=None, temperature=0):
         warnings += w2
     else:
         fixes = []
+    # Неуверенные масти — тоже проблема для эскалации: голоса разошлись, цвет пикселей
+    # и кроп-переспрос не решили, какая масть на фото. Без этого лестница считала такой
+    # ответ «чистым» и останавливалась на первой ступени.
+    unsure_cnt = 0
+    for w in warnings:
+        if 'масть не подтверждена: ' in w:
+            unsure_cnt += len(w.split('масть не подтверждена: ', 1)[1].split(', '))
+    info['unsure_count'] = len(info['unsure']) + unsure_cnt
     info['seconds'] = round(time.time() - t_start, 1)
     return result, cost, warnings, fixes, info
 
@@ -1144,9 +1160,11 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         except Exception:
             pass
 
-    def clean_result(result, deck_limit, pls=None, path='whole', stage='', cur_im=None, model=None):
-        """0 проблем -> верификация мастей и готовый ответ; иначе None."""
-        sc = _problem_score(result, deck_limit, taken)
+    def clean_result(result, deck_limit, pls=None, path='whole', stage='', cur_im=None, model=None,
+                     extra=0):
+        """0 проблем -> верификация мастей и готовый ответ; иначе None.
+        extra — дополнительные проблемы, которых не видно по картам (напр. неподтверждённая масть)."""
+        sc = _problem_score(result, deck_limit, taken, extra)
         if sc:
             return None, sc
         if path == 'whole':
@@ -1185,8 +1203,9 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 att(tried, model, label, mode, 'empty', step_t0)
                 continue
             deck_limit = 2 if len(result) > 4 else 1
+            unc = int(cinfo.get('unsure_count') or 0)
             done, sc = clean_result(result, deck_limit, path='consensus', stage=label,
-                                    cur_im=cur_im, model=model)
+                                    cur_im=cur_im, model=model, extra=unc)
             if done:
                 att(tried, model, label, mode, 'ok', step_t0)
                 done['cost'] = round(cost_box[0], 2)
