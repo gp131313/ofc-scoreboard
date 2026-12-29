@@ -222,10 +222,11 @@ button{font-family:inherit;}
 .card .ci{position:absolute; top:2px; left:3px; display:flex; flex-direction:column; align-items:center; line-height:1;}
 .card .cr{font-size:13px; font-weight:800; letter-spacing:-.5px;}
 .card .cs{font-size:10px; margin-top:-1px; font-weight:700;}
+.sg{width:auto; height:1em; display:inline-block; vertical-align:-.12em; fill:currentColor;}
+.card .cs .sg{height:1em;}
 .card .cm{position:absolute; right:2px; bottom:0; font-size:1.8em; opacity:.3; line-height:1.05;}
 .card.red{color:#c62828;}
-.card.clubs{color:#1c7a3c;}          /* трефы — зелёные: ♣ отличим от ♠ с первого взгляда */
-.clubs{color:#5fd486;}
+
 .card.used{opacity:.25; }
 .card.mine{outline:2px solid #7fd487; background:linear-gradient(160deg,#f0fbf2 0%,#d5ecd8 100%);}
 .card .r10{font-size:.82em; letter-spacing:-.6px;}
@@ -325,14 +326,14 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   border:1px solid transparent; border-bottom:2px dotted rgba(120,170,255,.6); border-radius:7px; padding:1px 6px 2px;
   margin:0 1px; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;}
 .rc-c.red{color:#ff8a8a;}
-.rc-c.clubs{color:#7fe0a0;}
+
 .rc-c.bad{color:#ff9d9d; border-bottom-color:rgba(255,120,120,.7);}
 .rc-c:active{background:rgba(120,170,255,.28);}
 .rc-pick-grid{display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;}
 .rc-pick-grid.ranks{grid-template-columns:repeat(auto-fit, minmax(64px, 1fr));}
 .rc-pick-btn{font-size:20px; padding:12px 6px; text-align:center;}
 .rc-pick-btn.red{color:#ff8a8a;}
-.rc-pick-btn.clubs{color:#7fe0a0;}
+
 .qr-panel{text-align:center;}
 .qr-wrap{display:inline-block; background:#fff; padding:12px; border-radius:14px; margin:6px 0 12px;}
 .qr-wrap img{display:block; width:min(300px, 70vw); height:auto;}
@@ -787,7 +788,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v123';
+const APP_VERSION = 'ofc-v124';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1700,12 +1701,21 @@ $('btn-gate-refresh').onclick = () => location.reload();
 function el(tag, cls, html){ const x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; }
 function cardHtml(c, inLine){
   const r = c[0] === 'T' ? '<span class="r10">10</span>' : c[0];
-  const s = SUITS[c[1]];
+  const s = suitGlyph(c[1]);
   return '<span class="ci"><span class="cr">' + r + '</span><span class="cs">' + s + '</span></span>' +
          '<span class="cm">' + s + '</span>';
 }
 function isRed(c){ return !!RED_SUITS[c[1]]; }
-function suitCls(s){ return RED_SUITS[s] ? ' red' : (s === 'c' ? ' clubs' : ''); }
+function suitCls(s){ return RED_SUITS[s] ? ' red' : ''; }
+/* Масти рисуем собственными SVG-глифами: у трефы и пики форма различается резко
+   (широкий трёхлистник против узкого острого листа), а не зависит от шрифта устройства. */
+const SUIT_GLYPH = {
+  s: '<svg class="sg" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 3C56 20 78 46 78 64c0 13-10 22-21 22-4 0-8-2-10-5l7 15H36l7-15c-2 3-6 5-10 5-11 0-21-9-21-22C12 46 44 20 50 3Z"/><path d="M45 80h10l8 16H37z"/></svg>',
+  c: '<svg class="sg" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="28" r="25"/><circle cx="24" cy="59" r="25"/><circle cx="76" cy="59" r="25"/><path d="M48 64h4l10 32H38z"/></svg>',
+  h: '<svg class="sg" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 94C32 72 6 54 6 31 6 17 17 6 31 6c8 0 15 4 19 10 4-6 11-10 19-10 14 0 25 11 25 25 0 23-26 41-44 63Z"/></svg>',
+  d: '<svg class="sg" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 3c10 20 27 37 47 47-20 10-37 27-47 47C40 77 23 60 3 50 23 40 40 23 50 3Z"/></svg>'
+};
+function suitGlyph(s){ return SUIT_GLYPH[s] || SUITS[s] || ''; }
 function sortCards(arr){ return arr.slice().sort((a, b) => (cRankNum(b) - cRankNum(a)) || (SUIT_ORDER[a[1]] - SUIT_ORDER[b[1]])); }
 // порядок карт по возрастанию ранга (2 → A), при равенстве — по масти; общий для окна распознавания и раскладов
 function ascCards(arr){ return (arr || []).slice().sort((a, b) => {
@@ -1780,7 +1790,7 @@ function pickCardSuit(){
   let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
   h += '<p class="muted" style="margin-bottom:10px">' + (p.cur ? 'Какая карта должна стоять? Выберите масть:' : 'Выберите масть:') + '</p><div class="rc-pick-grid">';
   ['s', 'h', 'd', 'c'].forEach(s => {
-    h += '<button type="button" class="btn rc-pick-btn' + suitCls(s) + '" data-s="' + s + '">' + SUITS[s] + '</button>';
+    h += '<button type="button" class="btn rc-pick-btn' + suitCls(s) + '" data-s="' + s + '">' + suitGlyph(s) + '</button>';
   });
   h += '</div><div class="row modal-actions">' +
     (p.onRemove ? '<button class="btn" id="pk-remove">Убрать карту</button>' : '') +
@@ -1796,11 +1806,11 @@ function pickCardRank(suit){
   if (!p) return;
   const ranks = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
   let h = '<h2>' + escapeHtml(p.title) + (p.cur ? ': ' + escapeHtml(cardText(p.cur)) : '') + '</h2>';
-  h += '<p class="muted" style="margin-bottom:10px">Выберите ранг, масть <b class="' + suitCls(suit).trim() + '">' + SUITS[suit] + '</b>:</p>';
+  h += '<p class="muted" style="margin-bottom:10px">Выберите ранг, масть <b class="' + suitCls(suit).trim() + '">' + suitGlyph(suit) + '</b>:</p>';
   h += '<div class="rc-pick-grid ranks">';
   ranks.forEach(r => {
     h += '<button type="button" class="btn rc-pick-btn' + suitCls(suit) + '" data-r="' + r + '">' +
-      (r === 'T' ? '10' : r) + SUITS[suit] + '</button>';
+      (r === 'T' ? '10' : r) + suitGlyph(suit) + '</button>';
   });
   h += '</div><div class="row modal-actions"><button class="btn" id="pk-back">Назад</button>' +
     (p.onRemove ? '<button class="btn" id="pk-remove">Убрать карту</button>' : '') + '</div>';
@@ -3715,7 +3725,7 @@ function rcCards(cards, ri, ln){
     const attrs = ' data-ri="' + ri + '" data-ln="' + ln + '" data-k="' + k + '"';
     if (!c || c === '??') return '<button type="button" class="rc-c bad"' + attrs + '>?</button>';
     const r = c[0] === 'T' ? '10' : c[0];
-    return '<button type="button" class="rc-c' + suitCls(c[1]) + '"' + attrs + '>' + r + SUITS[c[1]] + '</button>';
+    return '<button type="button" class="rc-c' + suitCls(c[1]) + '"' + attrs + '>' + r + suitGlyph(c[1]) + '</button>';
   }).join(' ');
 }
 
@@ -3744,7 +3754,7 @@ function rcPickSuit(){
   let h = '<h2>Замена карты: ' + escapeHtml(curTxt) + '</h2>';
   h += '<p class="muted" style="margin-bottom:10px">Выберите масть:</p><div class="rc-pick-grid">';
   ['s', 'h', 'd', 'c'].forEach(s => {
-    h += '<button type="button" class="btn rc-pick-btn' + suitCls(s) + '" data-s="' + s + '">' + SUITS[s] + '</button>';
+    h += '<button type="button" class="btn rc-pick-btn' + suitCls(s) + '" data-s="' + s + '">' + suitGlyph(s) + '</button>';
   });
   h += '</div><div class="row modal-actions"><button class="btn" id="rc-pick-cancel">Назад</button></div>';
   openModal(h);
@@ -3755,10 +3765,10 @@ function rcPickSuit(){
 function rcPickRank(suit){
   const ranks = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
   let h = '<h2>Замена карты</h2><p class="muted" style="margin-bottom:10px">Выберите ранг, масть ' +
-    '<b class="' + suitCls(suit).trim() + '">' + SUITS[suit] + '</b>:</p><div class="rc-pick-grid ranks">';
+    '<b class="' + suitCls(suit).trim() + '">' + suitGlyph(suit) + '</b>:</p><div class="rc-pick-grid ranks">';
   ranks.forEach(r => {
     h += '<button type="button" class="btn rc-pick-btn' + suitCls(suit) + '" data-r="' + r + '">' +
-      (r === 'T' ? '10' : r) + SUITS[suit] + '</button>';
+      (r === 'T' ? '10' : r) + suitGlyph(suit) + '</button>';
   });
   h += '</div><div class="row modal-actions"><button class="btn" id="rc-pick-back">Назад</button></div>';
   openModal(h);
@@ -3958,6 +3968,7 @@ function showRecognized(d){
 }
 
 let lastRecognitionPhoto = null;
+let lastCaptureTimings = null;   // этапы съёмки (мс): ожидание камеры, кадры, кодирование — показываем в окне распознавания
 let lastRecognitionAlt = null;   // второй кадр серии: уйдёт на сервер заранее, читается при эскалации
 
 /* Список ожидаемых шагов распознавания: номер, этап и модель (данные с сервера, p.steps).
@@ -4076,10 +4087,17 @@ async function runRecognition(photo, altPhoto){
   openModal('<h2>Распознаю расклады…</h2>' +
     '<div id="recog-msg" class="recog-now">Подготовка: фото уходит на сервер распознавания…</div>' +
     '<div id="recog-esc" class="recog-sub"></div>' +
+    '<div id="recog-cap" class="recog-sub"></div>' +
     '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i><span class="recog-pct" id="recog-pct">0%</span></div>' +
     '<ol class="recog-steps" id="recog-steps"></ol>');
   $('modal-box').dataset.recogTry = '0';
   recogStepProb = {}; recogStepTry = 0;
+  if (lastCaptureTimings){
+    const t = lastCaptureTimings;
+    const ce = $('recog-cap');
+    if (ce) ce.textContent = 'Съёмка ' + (t.total / 1000).toFixed(1).replace('.', ',') + ' с: ожидание камеры ' +
+      (t.warm + t.settle) + ' мс · кадры ' + t.shots + ' мс · кодирование ' + t.enc + ' мс';
+  }
   const t0 = Date.now();
   try {
     // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
@@ -4158,7 +4176,7 @@ function grabStill(v, track){
       if (!b) icBroken = true;
       resolve(b || null);
     };
-    const to = setTimeout(() => fin(null), 1200);
+    const to = setTimeout(() => fin(null), 800);
     try{
       new ImageCapture(track).takePhoto()
         .then(b => fin(b || null))
@@ -4210,17 +4228,17 @@ function quickSig(v){
 
 /* После запуска потока камере нужно время, чтобы сойтись автоэкспозиция и автофокус:
    первые кадры тёмные и смазанные, и первое распознавание серии получается неверным.
-   Ждём (до maxMs), пока два кадра подряд перестанут отличаться по яркости и резкости. */
+   Ждём (до maxMs), пока кадры перестанут отличаться по яркости и резкости (одного спокойного
+   замера достаточно — это ~280 мс, а не 420; потолок 900 мс, а не 1600: экспозиция
+   сходится за первые ~0.5 с). */
 async function camSettle(v, maxMs){
   const t0 = Date.now();
-  let prev = null, calm = 0;
+  let prev = null;
   while (Date.now() - t0 < maxMs){
     await new Promise(r => setTimeout(r, 140));
     const s = quickSig(v);
     if (!s) continue;
-    if (prev && Math.abs(s.lum - prev.lum) < 4 && Math.abs(s.edge - prev.edge) < 0.8){
-      if (++calm >= 2) return true;
-    } else calm = 0;
+    if (prev && Math.abs(s.lum - prev.lum) < 4 && Math.abs(s.edge - prev.edge) < 0.8) return true;
     prev = s;
   }
   return false;
@@ -4240,11 +4258,17 @@ function loadImgBlob(blob){
    поэтому серия стоит ~0.3–0.5 с и ничего не добавляет к запросу к модели. */
 async function captureBest(v, stream){
   const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+  const tm = { warm: 0, settle: 0, shots: 0, enc: 0 };
+  const tStart = Date.now();
   // ждём, пока камера сойдётся (экспозиция/фокус), иначе первый снимок серии мылит
   if (stageCamWarmUntil && Date.now() < stageCamWarmUntil){
     await new Promise(r => setTimeout(r, stageCamWarmUntil - Date.now()));
   }
-  await camSettle(v, 1600);
+  tm.warm = Date.now() - tStart;
+  const tS0 = Date.now();
+  await camSettle(v, 900);
+  tm.settle = Date.now() - tS0;
+  const tSh0 = Date.now();
   const shots = [];
   if (!shotMeasureCv) shotMeasureCv = document.createElement('canvas');
   for (let i = 0; i < 2; i++){
@@ -4270,16 +4294,21 @@ async function captureBest(v, stream){
   if (!shots.length) throw new Error('не удалось снять кадр');
   shots.sort((a, b) => b.score - a.score);
   const best = shots[0];
+  tm.shots = Date.now() - tSh0;
   window.__lastShot = { n: shots.length, edge: +best.edge.toFixed(2), over: +best.over.toFixed(3) };
   const enc = cv => new Promise((resolve, reject) => {
     cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', 0.85);
   });
+  const tE0 = Date.now();
   const bestBlob = await enc(best.cv);
   // второй кадр серии — на случай эскалации (дубли/неполный расклад): модель прочитает
   // другой момент, а не тот же снимок; кодируем только если он есть
   let altBlob = null;
   if (shots.length > 1){ try { altBlob = await enc(shots[1].cv); } catch (e) { altBlob = null; } }
-  return { best: bestBlob, alt: altBlob };
+  tm.enc = Date.now() - tE0;
+  tm.total = Date.now() - tStart;
+  window.__lastShot = Object.assign(window.__lastShot || {}, tm);
+  return { best: bestBlob, alt: altBlob, timings: tm };
 }
 
 /* Автосканирования кадра больше нет (26.12.2026): камера только показывает поток,
@@ -4401,6 +4430,7 @@ async function stageTakeShot(){
   stageCamStop();
   lastRecognitionPhoto = cap.best;
   lastRecognitionAlt = cap.alt || null;
+  lastCaptureTimings = cap.timings || null;
   await runRecognition(cap.best, lastRecognitionAlt);
 }
 async function photoSecureUrl(){
@@ -4431,6 +4461,7 @@ $('file-photo').onchange = async (e) => {
   e.target.value = '';
   try {
     lastRecognitionPhoto = await shrinkPhoto(f, 1600, 0.85);
+    lastCaptureTimings = null;   // фото из галереи — этапов съёмки нет
     lastRecognitionAlt = null;
     await runRecognition(lastRecognitionPhoto);
   } catch (err) {
