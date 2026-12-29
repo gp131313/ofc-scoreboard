@@ -780,7 +780,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v110';
+const APP_VERSION = 'ofc-v111';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3783,7 +3783,8 @@ function showRecognized(d){
       ? '<div class="err" style="margin-bottom:8px"><b>Ошибка распознавания — дубли в колоде:</b> ' + escapeHtml(dupeText(du)) +
         '. При одной колоде (52 карты) карта не может повторяться: нажмите на неверную карту прямо здесь и выберите правильную, или переснимите расклад.</div>'
       : '';
-    if (du.length) escalatePhotoDupes(du);
+    if (du.length && !(d.warnings || []).some(w => /эскалация не дала/.test(w)))
+      escalatePhotoDupes(du);
     return du;
   };
   document.querySelectorAll('#modal select.recog-sel').forEach(s => { s.onchange = () => recogDupes(); });
@@ -3937,7 +3938,13 @@ async function waitJob(job, t0, onProgress, timeoutMs){
   throw new Error('распознавание не ответило за ' + Math.round((timeoutMs || 420000) / 60000) + ' мин');
 }
 
+let recogBusy = false;      // идёт распознавание (второе «Снять» ждёт, а не плодит задачи)
 async function runRecognition(photo, altPhoto){
+  // Одно распознавание за раз: повторный тап по «Снять», пока идёт эскалация,
+  // запускал вторую задачу — окна и полосы перебивали друг друга, а RouterAI
+  // выставлял счёт за оба фото (в логе 29.12 — 4 параллельных прогона).
+  if (recogBusy){ toast('Распознавание уже идёт — дождитесь результата'); return; }
+  recogBusy = true;
   const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   openModal('<h2>Распознаю расклады…</h2>' +
     '<div id="recog-msg" class="recog-now">Подготовка: фото уходит на сервер распознавания…</div>' +
@@ -3982,6 +3989,8 @@ async function runRecognition(photo, altPhoto){
     openModal('<h2>Не получилось распознать</h2><div class="err">' + escapeHtml(err.message || String(err)) +
       '</div><p class="muted">Проверьте, что планшет в домашней сети и сервис распознавания запущен (фото обрабатывается на CT 108).</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
+  } finally {
+    recogBusy = false;
   }
 }
 
