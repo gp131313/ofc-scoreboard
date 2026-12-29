@@ -783,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v117';
+const APP_VERSION = 'ofc-v118';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4014,7 +4014,8 @@ function renderRecogProgress(p, t0){
   if (esc){
     esc.textContent = (tr > 1 ? 'Эскалация: первый проход не дал чистого расклада'
         + (p && p.problems ? ' (' + p.problems + ')' : '') + ' · ' : '') +
-      'всего ' + sec + ' с' + (p && p.verify ? ' · масти сверяет ' + p.verify : '');
+      'всего ' + sec + ' с' + (p && p.verify ? ' · масти сверяет ' + p.verify : '') +
+      (tr <= 1 ? ' · рядом читает локальная Ферма Gemma 4 26B (0 ₽)' : '');
   }
   if (stepsEl && p && p.steps){
     const html = recogStepsHtml(p.steps, tr, recogStepProb);
