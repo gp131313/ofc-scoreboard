@@ -138,6 +138,7 @@ button{font-family:inherit;}
 .photo-stage.up .photo-manual{display:none;}
 /* кнопки под сценой съёмки: фонарик и отмена повторной съёмки */
 .photo-actions{display:none; gap:10px; justify-content:center; align-items:center; width:100%;}
+.photo-hint{margin:0; padding:0 10px; max-width:560px; font-size:12.5px; line-height:1.35; color:#8f9bb0; text-align:center;}
 .photo-stage.live .photo-actions{display:flex;}
 .photo-stage.shoot .photo-manual{display:none;}
 .photo-stage:not(.shoot) #stage-cancel{display:none;}
@@ -452,6 +453,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <section id="view-deal">
     <div class="photo-stage big" id="photo-stage">
       <button class="btn photo-main" id="btn-photo"><video class="photo-cam" id="stage-video" autoplay playsinline muted></video><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub sub-grad">Наведи на расклады и нажми — сниму и распознаю</span><span class="photo-sub live-only" id="stage-state">Нажмите — сниму расклады и распознаю</span></button>
+      <p class="photo-hint" id="photo-hint">Снимайте сверху и ровно, свет без блика, карты в один слой, рамка — от края до края.</p>
       <button class="btn small photo-manual" id="btn-photo-manual">или ввести карты вручную</button>
       <div class="photo-actions" id="photo-actions">
         <button class="btn small" id="stage-torch" style="display:none">Свет</button>
@@ -721,6 +723,15 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <h2>Как приложение читает стол</h2>
       <p>Фото делает телефон или планшет. Снимок уходит на домашний сервер распознавания (свой, Raspberry-класса не нужен — обычный мини-ПК), оттуда — в облачные модели RouterAI: это платно, но копейки за фото. Сами фото сервер держит в памяти недолго (около 30 минут) и только для перечитывания при дублях.</p>
 
+      <h3>Как снимать</h3>
+      <ul>
+        <li>Сверху и ровно — без сильного наклона и перспективы.</li>
+        <li>Свет рассеянный, без блика на картах: блик съедает и ранг, и масть.</li>
+        <li>Карты в один слой, без веера и нахлёстов; ряд ровный.</li>
+        <li>Расклад занимает почти весь кадр: рамка — от края до края, лишний стол не нужен.</li>
+        <li>Снимают свой расклад; камера сама делает серию из 3 кадров и берёт самый резкий.</li>
+      </ul>
+
       <h3>Серия из трёх кадров</h3>
       <p>При съёмке телефон делает 3 кадра с паузой 200 мс и выбирает лучший по резкости и пересвету. Второй по качеству кадр тоже отправляется на сервер заранее, параллельно — он читается, только если первый проход не дал чистого расклада: другой момент съёмки, другой смаз.</p>
 
@@ -769,7 +780,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v106';
+const APP_VERSION = 'ofc-v107';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
