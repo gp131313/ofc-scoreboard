@@ -736,7 +736,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       </ul>
 
       <h3>Серия из трёх кадров</h3>
-      <p>При съёмке телефон делает 3 кадра с паузой 100 мс и выбирает лучший по резкости и пересвету. Второй по качеству кадр тоже отправляется на сервер заранее, параллельно — он читается, только если первый проход не дал чистого расклада: другой момент съёмки, другой смаз.</p>
+      <p>При съёмке телефон делает 3 кадра с паузой 50 мс и выбирает лучший по резкости и пересвету. Второй по качеству кадр тоже отправляется на сервер заранее, параллельно — он читается, только если первый проход не дал чистого расклада: другой момент съёмки, другой смаз.</p>
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
@@ -783,7 +783,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v119';
+const APP_VERSION = 'ofc-v120';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4230,7 +4230,7 @@ async function captureBest(v, stream){
   const shots = [];
   if (!shotMeasureCv) shotMeasureCv = document.createElement('canvas');
   for (let i = 0; i < 3; i++){
-    if (i) await new Promise(r => setTimeout(r, 100));
+    if (i) await new Promise(r => setTimeout(r, 50));
     let img = null;
     const b = await grabStill(v, track);
     if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
