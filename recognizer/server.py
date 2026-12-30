@@ -55,6 +55,12 @@ MODEL_TITLES = {MODEL: 'Gemini Flash latest', MODEL_ALT: 'Claude Haiku 5.5',
                 MODEL_PRO: 'Gemini 3.1 Pro (кропы)', MODEL_QWEN: 'Qwen 3.8 Flash',
                 'consensus': 'консилиум: Gemini + Haiku + Qwen'}
 CONSENSUS_TITLE = MODEL_TITLES['consensus']
+# Сколько максимум может длиться одна ступень-консилиум (три голоса + кроп-переспросы).
+# Без этого шаг тянулся 177 с (одна модель отвечала почти три минуты), дедлайн
+# лестницы (120 с) истекал внутри ступени, и дальше — кропам Pro — путь был закрыт.
+# Обычный консилиум: 20-55 с. Истёк бюджет — голоса/переспросы, что не успели,
+# считаются не ответившими (карта уходит в спорные), ступень завершается.
+CONSENSUS_BUDGET = 60
 # У haiku-5.5 «мышление» включено по умолчанию (adaptive thinking) и при max_tokens съедает
 # весь ответ: completion 3000-8000 токенов рассуждений, content пустой -> «в ответе модели
 # нет JSON», 20-180 с и до 1 ₽ за фото. Чтению карт рассуждения не нужны: с
@@ -75,13 +81,13 @@ def _escalation_ladder(has_alt):
     if has_alt:
         return [
             ('whole', MODEL, 0.0, 'одна модель читает всё фото', False, 14),
-            ('consensus', 'consensus', 0.0, 'консилиум трёх моделей, второй кадр', True, 22),
+            ('consensus', 'consensus', 0.0, 'консилиум трёх моделей, второй кадр', True, 40),
             ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
             ('crops', MODEL_PRO, 0.0, 'кропы на каждого, второй кадр', True, 25),
         ]
     return [
         ('whole', MODEL, 0.0, 'одна модель читает всё фото', False, 14),
-        ('consensus', 'consensus', 0.35, 'консилиум трёх моделей, повтор', False, 22),
+        ('consensus', 'consensus', 0.35, 'консилиум трёх моделей, повтор', False, 40),
         ('crops', MODEL_PRO, 0.0, 'кропы на каждого', False, 25),
         ('crops', MODEL_PRO, 0.4, 'кропы на каждого, повтор', False, 25),
     ]
@@ -511,7 +517,8 @@ def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None)
             last = e
             log_event({'event': 'ask_error', 'attempt': attempt,
                        'error': '%s: %s' % (type(e).__name__, e)})
-            if attempt < ASK_ATTEMPTS:
+            # Таймаут повторять бессмысленно: ждём столько же ещё раз — только теряем время
+            if attempt < ASK_ATTEMPTS and not isinstance(e, (TimeoutError, socket.timeout)):
                 time.sleep(2.0 * attempt)
     if d is None:
         raise last
@@ -705,10 +712,10 @@ def _parse_whole(txt):
     return out
 
 
-def _whole_players(im, temperature=0, taken=None, model=None):
+def _whole_players(im, temperature=0, taken=None, model=None, timeout=240):
     """Один запрос: все расклады и все карты с координатами (P_WHOLE)."""
     txt, c = ask([{'type': 'text', 'text': P_WHOLE + taken_hint(taken)}, img_block(im, 1200)],
-                 max_tokens=8000, temperature=temperature, model=model)
+                 max_tokens=8000, temperature=temperature, model=model, timeout=timeout)
     return _parse_whole(txt), c
 
 
@@ -869,12 +876,13 @@ def _verify_read(im, p):
         return None, c
 
 
-def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55):
+def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55, timeout=240):
     """Точечный переспрос по одной спорной карте (крупный кроп). Возвращает card | None.
 
     Чёрные масти (s/c) цвет пикселей не различает — для них решает только форма значка,
     а слабая модель (MODEL_VERIFY) на кропе путает пики и трефы. Поэтому ответ по чёрной
-    масти (и пустой ответ) уточняется сильной моделью (MODEL_PRO) на кропе крупнее."""
+    масти (и пустой ответ) уточняется сильной моделью (MODEL_PRO) на кропе крупнее.
+    timeout — сколько ждать ответа (переспросы внутри ступени идут с бюджетом ступени)."""
     _, x, y = card_xy
     W, H = im.size
     cx, cy = x / 1000.0 * W, y / 1000.0 * H
@@ -888,7 +896,7 @@ def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55):
         try:
             tile = im.crop(box).resize((px, px))
             txt, _c = ask([{'type': 'text', 'text': P_ONE}, img_block(tile, 600)], max_tokens=300,
-                          model=m)
+                          model=m, timeout=timeout)
             obj = parse_json(txt)
             one = norm_card(obj.get('c')) if isinstance(obj, dict) else '??'
         except Exception:
@@ -906,7 +914,18 @@ def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55):
     return one
 
 
-def _reconcile_multi(im, cards, readings):
+def _ask_with_deadline(im, card_xy, step, deadline=None):
+    """Переспрос спорной карты с учётом бюджета ступени: время вышло — не переспрашиваем
+    (карта просто останется в спорных). Без deadline — обычный переспрос."""
+    if deadline is None:
+        return _ask_one_card(im, card_xy, step)
+    left = deadline - time.time()
+    if left < 3:
+        return None
+    return _ask_one_card(im, card_xy, step, timeout=min(left, 30))
+
+
+def _reconcile_multi(im, cards, readings, deadline=None):
     """Сводит несколько чтений мастей (cards — базовое, readings — прочие голоса, каждый
     список 13 карт в каноническом порядке, как в cards).
     Голосование: вариант с двумя и более голосами принят сразу; если голоса разошлись
@@ -930,7 +949,7 @@ def _reconcile_multi(im, cards, readings):
             # 2 голоса против 1 (спор при консилиуме): решает ещё и цвет пикселей
             red = _card_is_red(im, x, y, step)
             if red is not None and (pick[1] in 'hd') != red:
-                third = _ask_one_card(im, (card, x, y), step)
+                third = _ask_with_deadline(im, (card, x, y), step, deadline)
                 if third and (third[1] in 'hd') == red:
                     pick = third
                 else:
@@ -953,7 +972,7 @@ def _reconcile_multi(im, cards, readings):
             else:
                 pick = None
             if pick is None:
-                third = _ask_one_card(im, (card, x, y), step)
+                third = _ask_with_deadline(im, (card, x, y), step, deadline)
                 if third and (red is None or (third[1] in 'hd') == red):
                     pick = third
                 else:
@@ -970,7 +989,7 @@ def _reconcile_cards(im, cards, grid_cards):
     return _reconcile_multi(im, cards, [grid_cards])
 
 
-def _apply_fixes(im, pls, result, per, deck_limit, taken):
+def _apply_fixes(im, pls, result, per, deck_limit, taken, deadline=None):
     """Применяет предложенные карты (per: {индекс: (canon, new_cards, unsure)}) к раскладам
     по одной карте: правка, создающая дубль (карта уже в руке или выложена другим игроком),
     решается кроп-переспросом спорной карты, а если переспрос подтверждает дубль —
@@ -1009,7 +1028,7 @@ def _apply_fixes(im, pls, result, per, deck_limit, taken):
             if apply(j, new_cards[j][0]):
                 continue
             # 2. дубль: переспрос спорной карты крупным кропом
-            third = _ask_one_card(im, cur[j], step)
+            third = _ask_with_deadline(im, cur[j], step, deadline)
             if third and third != cur[j][0] and apply(j, third):
                 continue
             # 3. переспрос подтвердил нужную карту (дубль настоящий) → переспрос пары
@@ -1018,7 +1037,7 @@ def _apply_fixes(im, pls, result, per, deck_limit, taken):
                 partner = next((k for k in range(len(cur))
                                 if k != j and cur[k][0] == new_cards[j][0]), None)
             if partner is not None:
-                third2 = _ask_one_card(im, cur[partner], step)
+                third2 = _ask_with_deadline(im, cur[partner], step, deadline)
                 if third2 and third2 != cur[partner][0]:
                     trial = list(cur)
                     trial[j] = (new_cards[j][0], cur[j][1], cur[j][2])
@@ -1105,13 +1124,15 @@ def _verify_suits(im, pls, result, deck_limit, taken, farm=None):
     return result, cost, warnings, fixes_all
 
 
-def _consensus_reads(im, taken=None, temperature=0):
+def _consensus_reads(im, taken=None, temperature=0, timeout=240):
     """Консилиум, чтение: три модели разных семейств читают всё фото параллельно
     (P_WHOLE). Возвращает (answers, cost, failed): answers — [(модель, pls в формате
-    _whole_players)], failed — [{model, error}]. Сеть не бросает — ошибки в failed."""
+    _whole_players)], failed — [{model, error}]. Сеть не бросает — ошибки в failed.
+    timeout — сколько ждать каждый голос (бюджет ступени: опоздавший — не ответивший)."""
     def one(m):
         try:
-            pls, c = _whole_players(im, temperature=temperature, taken=taken, model=m)
+            pls, c = _whole_players(im, temperature=temperature, taken=taken, model=m,
+                                    timeout=timeout)
             return m, pls, c or 0.0, None
         except Exception as e:
             return m, None, 0.0, '%s: %s' % (type(e).__name__, e)
@@ -1128,12 +1149,16 @@ def _consensus_reads(im, taken=None, temperature=0):
     return answers, cost, failed
 
 
-def _consensus_round(im, taken=None, temperature=0):
+def _consensus_round(im, taken=None, temperature=0, budget=None):
     """Консилиум: три модели читают фото, голосуют по каждой карте; спор решают цвет
     пикселей и кроп-переспрос, дубли — _apply_fixes. Возвращает
-    (result, cost, warnings, fixes, info) — result в формате recognize['players']."""
+    (result, cost, warnings, fixes, info) — result в формате recognize['players'].
+    budget — сколько секунд максимум длится ступень (голоса + переспросы): без него
+    один медленный голос или серия переспросов растягивают шаг на минуты."""
     t_start = time.time()
-    answers, cost, failed = _consensus_reads(im, taken=taken, temperature=temperature)
+    deadline = t_start + (budget if budget else CONSENSUS_BUDGET)
+    answers, cost, failed = _consensus_reads(im, taken=taken, temperature=temperature,
+                                             timeout=max(5.0, deadline - time.time()))
     warnings = ['%s: чтение не удалось (%s)' % (f['model'], f['error'][:120]) for f in failed]
     info = {'models': [MODEL_TITLES.get(m, m) for m, _ in answers],
             'failed': failed, 'votes': {}, 'unsure': [], 'seconds': 0.0}
@@ -1178,7 +1203,7 @@ def _consensus_round(im, taken=None, temperature=0):
                     who.append(MODEL_TITLES.get(m, m))
                 except Exception:
                     pass
-        new_cards, fx, unsure = _reconcile_multi(im, canon, extra)
+        new_cards, fx, unsure = _reconcile_multi(im, canon, extra, deadline=deadline)
         per[i] = (canon, new_cards, unsure)
         # разногласие голосов: позиции, где варианты чтений разошлись (до свода)
         disagree = sum(1 for j in range(len(canon))
@@ -1188,7 +1213,8 @@ def _consensus_round(im, taken=None, temperature=0):
         info['unsure'] += [p['position'] + ': ' + u for u in unsure]
 
     if per:
-        result, w2, fixes = _apply_fixes(im, base_pls, result, per, 2 if len(result) > 4 else 1, taken)
+        result, w2, fixes = _apply_fixes(im, base_pls, result, per, 2 if len(result) > 4 else 1, taken,
+                                         deadline=deadline)
         warnings += w2
     else:
         fixes = []

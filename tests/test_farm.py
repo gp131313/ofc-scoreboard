@@ -238,7 +238,7 @@ saved_w, saved_v, saved_f = srv._whole_players, srv._verify_suits, srv._farm_pla
 srv._verify_suits = lambda im_, pls, result, deck_limit, taken=None, farm=None: (result, 0.01, [], [])
 
 
-def whole_ok(im_, temperature=0, taken=None, model=None):
+def whole_ok(im_, temperature=0, taken=None, model=None, timeout=240):
     return [ph_ok()], 0.02
 
 
@@ -278,7 +278,7 @@ farm_calls.clear()
 state = {'n': 0}
 
 
-def whole_dup_first(im_, temperature=0, taken=None, model=None):
+def whole_dup_first(im_, temperature=0, taken=None, model=None, timeout=240):
     state['n'] += 1
     if state['n'] == 1:               # первое чтение: дубль (проблема)
         return [ph_ok()], 0.02

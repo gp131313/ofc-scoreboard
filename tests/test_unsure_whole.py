@@ -67,7 +67,7 @@ calls = []
 p = ph(0)
 
 
-def fake_whole(im, temperature=0, taken=None, model=None):
+def fake_whole(im, temperature=0, taken=None, model=None, timeout=240):
     calls.append('whole')
     return whole_of(p), 0.01
 
@@ -109,7 +109,7 @@ check('U2d предупреждение о масти осталось в отв
 
 # 3. если и консилиум не помог — отдаётся лучшее, предупреждение об эскалации
 calls2 = []
-srv._whole_players = lambda im, temperature=0, taken=None, model=None: (calls2.append('whole'), (whole_of(p), 0.01))[1]
+srv._whole_players = lambda im, temperature=0, taken=None, model=None, timeout=240: (calls2.append('whole'), (whole_of(p), 0.01))[1]
 srv._consensus_round = lambda im, taken=None, temperature=0: (calls2.append('consensus'),
                                                                (as_result(p), 0.05, [], [], {'unsure_count': 1}))[1]
 srv._recognize_crops = fake_crops

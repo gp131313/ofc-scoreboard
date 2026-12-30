@@ -8,7 +8,7 @@
 - _consensus_reads: параллельный вызов трёх моделей и суммарная цена.
 Запуск: python3 tests/test_consensus.py
 """
-import importlib.util, math, os, sys, tempfile
+import importlib.util, math, os, sys, tempfile, time
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,7 +50,7 @@ srv._step_px = lambda *a, **k: 40.0
 
 # ── 1. _reconcile_multi ────────────────────────────────────────────────────────
 calls = {'ask': 0}
-def fake_ask(*a):
+def fake_ask(*a, **k):
     calls['ask'] += 1
     return None
 srv._card_is_red = lambda *a: None
@@ -125,7 +125,7 @@ def run_round(answers_map, error_model=None):
     """answers_map: {model: [cards13]} — что вернёт каждая модель; error_model — упадёт."""
     calls_m = []
 
-    def fake_wp(im_, temperature=0, taken=None, model=None):
+    def fake_wp(im_, temperature=0, taken=None, model=None, timeout=240):
         calls_m.append(model)
         if model == error_model:
             raise RuntimeError('boom')
@@ -179,6 +179,29 @@ res, cost, warns, fixes, info = srv._consensus_round(im)
 srv._whole_players = saved_wp
 check('2g все модели упали -> пустой result и предупреждение',
       res == [] and any('ни одна модель' in w for w in warns), (res, warns))
+
+# 2h: бюджет ступени — голоса ждут не дольше бюджета, переспрос по истёкшему дедлайну не идёт
+seen_tmo = []
+
+
+def wp_tmo(im_, temperature=0, taken=None, model=None, timeout=240):
+    seen_tmo.append(timeout)
+    return [pl('bottom', NAMES)], 0.1
+
+
+srv._whole_players = wp_tmo
+res, cost, warns, fixes, info = srv._consensus_round(im, budget=12)
+srv._whole_players = saved_wp
+check('2h голоса консилиума ждут не дольше бюджета ступени',
+      bool(seen_tmo) and max(seen_tmo) <= 12.0, seen_tmo)
+
+asked2 = []
+saved_ask2 = srv._ask_one_card
+srv._ask_one_card = lambda *a, **k: (asked2.append(a), 'As')[1]
+out = srv._ask_with_deadline(im, ('Ah', 100.0, 100.0), 40.0, time.time() - 1)
+srv._ask_one_card = saved_ask2
+check('2i истёкший бюджет -> переспроса нет (карта остаётся спорной)',
+      out is None and not asked2, (out, asked2))
 
 print('── ИТОГО: %d провалов' % FAIL)
 sys.exit(1 if FAIL else 0)

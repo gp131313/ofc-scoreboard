@@ -64,7 +64,7 @@ def run(whole_answers, cons_answers, crops_answer, taken=None, alt=None):
     wa = list(whole_answers)
     ca = list(cons_answers)
 
-    def fake_whole(im, temperature=0, taken=None, model=None):
+    def fake_whole(im, temperature=0, taken=None, model=None, timeout=240):
         calls.append(('whole', temperature))
         imgs.append(im)
         a = wa.pop(0) if wa else []

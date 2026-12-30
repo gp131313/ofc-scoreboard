@@ -788,7 +788,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v126';
+const APP_VERSION = 'ofc-v127';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4010,11 +4010,15 @@ function renderRecogProgress(p, t0){
   const sec = Math.max(snapSec, Math.round(nowSec));
   const model = (p && p.model) || '';
   const stage = (p && p.stage) || '';
-  const k = Math.min(1, stepSec / est), w = Math.round(k * 100);
+  const kRaw = stepSec / est;
+  const k = Math.min(1, kRaw), w = Math.round(k * 100);
   fill.style.width = w + '%';
   if (pct) pct.textContent = w + '%';
   bar.classList.toggle('warn', tr > 1);
-  bar.classList.toggle('pulse', tr > 0 && k < 1);
+  // Полоса пульсирует всё время работы. Раньше пульс гас ровно на 100% — а именно там
+  // он и нужен: шаг, который идёт дольше оценки (консилиум порой 50+ с), выглядел
+  // зависшим. Теперь на 100% пульс остаётся и в подписи — «идёт дольше обычного».
+  bar.classList.toggle('pulse', tr > 0);
   if (msg){
     msg.innerHTML = tr < 1
       ? 'Подготовка: фото уходит на сервер распознавания…'
@@ -4043,7 +4047,8 @@ function renderRecogProgress(p, t0){
   if (esc){
     esc.textContent = (tr > 1 ? 'Эскалация: первый проход не дал чистого расклада'
         + (p && p.problems ? ' (' + p.problems + ')' : '') + ' · ' : '') +
-      'всего ' + sec + ' с' + (p && p.verify ? ' · масти сверяет ' + p.verify : '') +
+      'всего ' + sec + ' с' + (kRaw >= 1 ? ' · идёт дольше обычного' : '') +
+      (p && p.verify ? ' · масти сверяет ' + p.verify : '') +
       (tr <= 1 && p && p.farm ? ' · рядом читает локальная Ферма Gemma 4 26B (0 ₽)' : '');
   }
   if (stepsEl && p && p.steps){
