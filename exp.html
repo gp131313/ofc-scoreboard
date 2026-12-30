@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1018">
+<title>OFC · стенд распознавания</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#0b1018;color:#e6edf6;font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  a{color:#4dabf7}
+  .wrap{max-width:860px;margin:0 auto;padding:10px 12px 40px}
+  header{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:6px 0 10px}
+  h1{font-size:17px;margin:0;font-weight:800}
+  #v{width:100%;max-height:52vh;background:#000;border:2px solid rgba(255,255,255,.2);border-radius:16px;display:block;object-fit:contain}
+  .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  button,.fbtn{flex:1 1 150px;padding:13px 14px;border-radius:12px;border:0;font-size:15px;font-weight:800;cursor:pointer;
+    background:linear-gradient(90deg,#4dabf7,#63e6be);color:#06121c;text-align:center}
+  .fbtn{background:#1b2635;color:#cfe0f5;box-shadow:inset 0 0 0 1px rgba(120,170,255,.35)}
+  button:disabled{opacity:.55}
+  #status{margin:10px 0 4px;color:#9fb0c7;font-size:13.5px;min-height:18px}
+  #prev{max-width:170px;border-radius:10px;margin-top:10px;display:none}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+  th,td{padding:6px 6px;border-bottom:1px solid rgba(255,255,255,.07);text-align:left;vertical-align:top}
+  th{color:#8ea1ba;font-weight:700;font-size:11.5px;letter-spacing:.02em}
+  td.num{white-space:nowrap;text-align:right}
+  tr.err td{color:#ff8787}
+  .cards{font-size:12.5px;color:#c9d6e8;letter-spacing:.01em}
+  .ok{color:#63e6be;font-weight:800}
+  .bad{color:#ffb86b;font-weight:800}
+  details{margin-top:14px;color:#9fb0c7}
+  input[type=text]{width:100%;margin-top:6px;padding:10px;border-radius:10px;border:1px solid rgba(120,170,255,.35);background:#101a28;color:#e6edf6;font-size:14px}
+  .muted{color:#7f8ea6;font-size:12.5px}
+  @media (max-width:560px){ .wrap{padding:8px 8px 30px} table{font-size:12px} .cards{font-size:11.5px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Стенд распознавания</h1>
+    <a href="/">← приложение</a>
+  </header>
+
+  <video id="v" autoplay playsinline muted></video>
+  <div class="row">
+    <button id="shot" disabled>Снять и прогнать</button>
+    <label class="fbtn">Из файла<input id="f" type="file" accept="image/*" hidden></label>
+  </div>
+  <div id="status"></div>
+  <img id="prev" alt="">
+  <details>
+    <summary>эталон — необязательно (13 карт: верх | средняя | низ)</summary>
+    <input id="truth" type="text" placeholder="6s 3h Kh | 3c 5s Qh Qd Ks | 3d 4h 5d 7s 7h" spellcheck="false">
+    <div class="muted">Формат: ранг + масть одной буквой (s - пики, h - червы, d - бубны, c - трефы), T = 10. Строкой «a | b | c» по 3 / 5 / 5 карт.</div>
+  </details>
+  <div id="tbl"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const SUIT = { s: '\u2660', h: '\u2665', d: '\u2666', c: '\u2663' };
+let stream = null, busy = false;
+
+function setStatus(t){ $('status').textContent = t || ''; }
+function cardTxt(c){
+  if (!c || c === '??') return '?';
+  const r = c[0] === 'T' ? '10' : c[0];
+  return r + (SUIT[c[1]] || c[1]);
+}
+function cardsTxt(cards){
+  if (!cards || !cards.length) return '—';
+  return cards.slice(0, 3).map(cardTxt).join(' ') + ' | ' +
+         cards.slice(3, 8).map(cardTxt).join(' ') + ' | ' +
+         cards.slice(8, 13).map(cardTxt).join(' ');
+}
+function truthCards(){
+  const raw = $('truth').value.trim();
+  if (!raw) return null;
+  // масти символами (♠ ♥ ♦ ♣) тоже принимаем
+  const map = { '\u2660': 's', '\u2665': 'h', '\u2666': 'd', '\u2663': 'c' };
+  const arr = [];
+  raw.split('|').forEach((part) => {
+    part.trim().split(/\s+/).forEach((c) => {
+      if (!c) return;
+      let s = c;
+      for (const k in map) s = s.split(k).join(map[k]);
+      s = s.replace(/[\ufffd]/g, '').toLowerCase();
+      if (s.startsWith('10')) s = 't' + s.slice(2);
+      arr.push(s);
+    });
+  });
+  return arr.length === 13 ? arr : null;
+}
+function matchTxt(cards){
+  const t = truthCards();
+  if (!t || !cards || cards.length !== t.length) return '';
+  let hits = 0; const bad = [];
+  cards.forEach((c, i) => { if (String(c).toLowerCase() === t[i]) hits++; else bad.push((i + 1) + ': ' + cardTxt(c) + '\u2192' + cardTxt(t[i])); });
+  return '<span class="' + (hits === t.length ? 'ok' : 'bad') + '">' + hits + '/' + t.length + '</span>' +
+         (bad.length ? '<div class="muted">' + bad.slice(0, 6).join(', ') + '</div>' : '');
+}
+
+async function startCam(){
+  if (stream) return;
+  if (!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)){
+    setStatus('камера недоступна (нужен https) — выберите файл');
+    return;
+  }
+  try {
+    // те же параметры, что в приложении
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 2160 } } });
+    $('v').srcObject = stream;
+    await new Promise((r) => { const v = $('v'); if (v.readyState >= 2 && v.videoWidth) r(); else v.onloadedmetadata = r; });
+    $('shot').disabled = false;
+    setStatus('камера готова');
+  } catch (e) {
+    setStatus('камера: ' + (e.message || e) + ' — можно выбрать файл');
+  }
+}
+startCam();
+
+function toBlobCanvas(img, w0, h0){
+  const k = Math.min(1, 1600 / Math.max(w0, h0));
+  const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(img, 0, 0, w, h);
+  return new Promise((res, rej) => cv.toBlob((b) => b ? res(b) : rej(new Error('не удалось сжать фото')), 'image/jpeg', 0.85));
+}
+
+async function grabShot(){
+  const v = $('v');
+  const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+  if (track && window.ImageCapture){
+    try {
+      const ic = new ImageCapture(track);
+      const ph = await ic.takePhoto();
+      const bmp = (ph instanceof Blob) ? await createImageBitmap(ph) : ph;
+      const blob = await toBlobCanvas(bmp, bmp.width || v.videoWidth, bmp.height || v.videoHeight);
+      try { bmp.close && bmp.close(); } catch (e) {}
+      return blob;
+    } catch (e) { /* нет ImageCapture/takePhoto — берём кадр из потока */ }
+  }
+  const w0 = v.videoWidth, h0 = v.videoHeight;
+  if (!w0 || !h0) throw new Error('камера ещё не передаёт картинку');
+  return toBlobCanvas(v, w0, h0);
+}
+
+function render(results, job){
+  let h = '<table><thead><tr><th>этап</th><th>сек</th><th>₽</th><th>пробл.</th><th>расклад</th></tr></thead><tbody>';
+  results.forEach((r) => {
+    if (r.error){
+      h += '<tr class="err"><td>' + r.name + '</td><td class="num">' + (r.sec || 0) + '</td><td></td><td></td><td>' + r.error + '</td></tr>';
+      return;
+    }
+    h += '<tr><td>' + r.name + '</td><td class="num">' + r.sec + '</td><td class="num">' + (r.cost || 0) + '</td>' +
+         '<td class="num">' + (r.score === 0 ? '<span class="ok">0</span>' : '<span class="bad">' + r.score + '</span>') + '</td>' +
+         '<td class="cards">' + cardsTxt(r.cards) + matchTxt(r.cards) + '</td></tr>';
+  });
+  h += '</tbody></table>';
+  if (job && job.file) h += '<div class="muted" style="margin-top:6px">фото сохранено: ' + job.file + '</div>';
+  $('tbl').innerHTML = h;
+}
+
+async function poll(job){
+  for (;;){
+    let r, j;
+    try { r = await fetch('/api/exp/progress?job=' + encodeURIComponent(job)); } catch (e) { setStatus('сеть: ' + e); return; }
+    if (!r.ok){ setStatus('HTTP ' + r.status + ' — нужен вход в приложении (откройте / и выберите себя)'); return; }
+    j = (await r.json()).job || {};
+    if (j.error){ setStatus('ошибка: ' + j.error); return; }
+    if (j.results && j.results.length) render(j.results, j);
+    if (j.done){ setStatus('готово за ' + (j.wall || '?') + ' с'); busy = false; $('shot').disabled = false; return; }
+    setStatus('шаг ' + (j.done_n || 0) + '/' + (j.total || 0) + (j.step ? ': ' + j.step : '') + ' — не закрывайте вкладку');
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+}
+
+async function send(blob){
+  if (busy) return;
+  busy = true;
+  $('shot').disabled = true;
+  $('prev').src = URL.createObjectURL(blob);
+  $('prev').style.display = 'block';
+  const job = 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  setStatus('отправка фото…');
+  try {
+    const r = await fetch('/api/exp?job=' + encodeURIComponent(job), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+    if (!r.ok){
+      let t = ''; try { t = (await r.text()).slice(0, 160); } catch (e) {}
+      setStatus('HTTP ' + r.status + ' ' + t + ' — нужен вход в приложении (откройте / и выберите себя)');
+      busy = false; $('shot').disabled = false;
+      return;
+    }
+    const d = await r.json();
+    poll(d.job || job);
+  } catch (e) {
+    setStatus('сеть: ' + (e.message || e));
+    busy = false; $('shot').disabled = false;
+  }
+}
+
+$('shot').onclick = async () => {
+  try { await send(await grabShot()); } catch (e) { setStatus('снимок: ' + (e.message || e)); }
+};
+$('f').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  e.target.value = '';
+  try {
+    const bmp = await createImageBitmap(f);
+    await send(await toBlobCanvas(bmp, bmp.width, bmp.height));
+  } catch (err) { setStatus('файл: ' + (err.message || err)); }
+};
+</script>
+</body>
+</html>

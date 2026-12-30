@@ -228,6 +228,118 @@ def _recognize_again_job_run(job, slot, taken2, dev, who):
         _job_set(job, done=True, error=res.get('error') or ('код %s' % code))
 
 
+# ── Стенд экспериментов (/exp.html, /api/exp) ─────────────────────────────────────
+# Присланное фото прогоняется по всем моделям и ступеням с замером времени и цены:
+# для подбора состава лестницы и лимита ожидания. Фото и итог сохраняются в EXP_DIR.
+EXP_DIR = os.environ.get('OFC_EXP_DIR') or os.path.expanduser('~/.hermes/cache/scratch/ofc-exp')
+EXP_JOBS = {}
+EXP_JOB_TTL = 1800
+
+
+def _exp_set(jid, **kw):
+    if not jid:
+        return
+    now = time.time()
+    j = EXP_JOBS.setdefault(jid, {'started': now})
+    j.update(kw)
+    j['updated'] = now
+    if len(EXP_JOBS) > 30:
+        cut = now - EXP_JOB_TTL
+        for k in [k for k, v in EXP_JOBS.items() if v.get('updated', 0) < cut]:
+            EXP_JOBS.pop(k, None)
+
+
+def _exp_cards(res):
+    out = []
+    for p in (res or []):
+        out += list(p.get('top') or []) + list(p.get('mid') or []) + list(p.get('bot') or [])
+    return out
+
+
+def _exp_as_result(pls):
+    out = []
+    for p in (pls or []):
+        if p.get('lines'):
+            out.append({'position': p.get('position'), 'top': p['lines']['top'],
+                        'mid': p['lines']['mid'], 'bot': p['lines']['bot']})
+    return out
+
+
+def _exp_whole(im, model):
+    pls, c = _whole_players(im, model=model, timeout=60)
+    return _exp_as_result(pls), c, 0
+
+
+def _exp_consensus(im, models=None):
+    res, c, w, fx, info = _consensus_round(im, budget=120, models=models)
+    return res, c, int(info.get('unsure_count') or 0)
+
+
+def _exp_crops(im):
+    res, c, w = _recognize_crops(im, deadline=None)
+    return res, c, 0
+
+
+def _exp_recognize(raw):
+    r = recognize(raw)
+    return r.get('players') or [], r.get('cost') or 0.0, 0
+
+
+def _exp_timed(fn):
+    t = time.time()
+    try:
+        res, cost, extra = fn()
+        return {'sec': round(time.time() - t, 1), 'cost': round(cost or 0.0, 3),
+                'score': _problem_score(res, 2 if len(res or []) > 4 else 1, None, extra or 0),
+                'players': len(res or []), 'cards': _exp_cards(res)}
+    except Exception as e:
+        return {'sec': round(time.time() - t, 1), 'error': '%s: %s' % (type(e).__name__, str(e)[:200])}
+
+
+def _exp_job_run(job, raw):
+    """Фон: все модели и ступени на одном фото. Ход — в EXP_JOBS[job] (done_n/total/step)."""
+    t_all = time.time()
+    try:
+        os.makedirs(EXP_DIR, exist_ok=True)
+        fname = time.strftime('%Y%m%d-%H%M%S') + '-' + job + '.jpg'
+        fpath = os.path.join(EXP_DIR, fname)
+        with open(fpath, 'wb') as f:
+            f.write(raw)
+        im = Image.open(io.BytesIO(raw)).convert('RGB')
+        try:
+            from PIL import ImageOps
+            im = ImageOps.exif_transpose(im)
+        except Exception:
+            pass
+        tests = [
+            ('whole Gemini Flash latest', lambda: _exp_whole(im, MODEL)),
+            ('whole Claude Haiku 5.5', lambda: _exp_whole(im, MODEL_ALT)),
+            ('whole Gemini 3.1 Flash Lite', lambda: _exp_whole(im, MODEL_VERIFY)),
+            ('whole Qwen 3.8 Flash', lambda: _exp_whole(im, MODEL_QWEN)),
+            ('whole Gemini 3.1 Pro', lambda: _exp_whole(im, MODEL_PRO)),
+            ('консилиум 3 модели', lambda: _exp_consensus(im)),
+            ('консилиум 2 (Flash + Haiku)', lambda: _exp_consensus(im, (MODEL, MODEL_ALT))),
+            ('кропы Gemini 3.1 Pro', lambda: _exp_crops(im)),
+            ('recognize как в приложении (лимит %d с)' % ESC_DEADLINE, lambda: _exp_recognize(raw)),
+        ]
+        results = []
+        _exp_set(job, total=len(tests), done_n=0, step='', results=results, done=False)
+        for k, (name, fn) in enumerate(tests):
+            _exp_set(job, step=name, done_n=k)
+            r = _exp_timed(fn)
+            r['name'] = name
+            results.append(r)
+            _exp_set(job, results=results)
+        _exp_set(job, done=True, step='готово', done_n=len(tests), results=results,
+                 file=fname, wall=round(time.time() - t_all, 1))
+        log_event({'event': 'exp', 'file': fname, 'wall': round(time.time() - t_all, 1),
+                   'rows': [{k: r.get(k) for k in ('name', 'sec', 'cost', 'score', 'error')}
+                            for r in results]})
+    except Exception as e:
+        _exp_set(job, done=True, error='%s: %s' % (type(e).__name__, e))
+        log_event({'event': 'exp_error', 'error': '%s: %s' % (type(e).__name__, e)})
+
+
 def _recog_trace(res):
     """Поля следа лестницы для журнала: первая модель, модель-победитель, перебранные ступени."""
     return {'first_model': res.get('first_model'), 'model': res.get('model'),
@@ -1141,7 +1253,7 @@ def _verify_suits(im, pls, result, deck_limit, taken, farm=None, deadline=None):
     return result, cost, warnings, fixes_all
 
 
-def _consensus_reads(im, taken=None, temperature=0, timeout=240):
+def _consensus_reads(im, taken=None, temperature=0, timeout=240, models=None):
     """Консилиум, чтение: три модели разных семейств читают всё фото параллельно
     (P_WHOLE). Возвращает (answers, cost, failed): answers — [(модель, pls в формате
     _whole_players)], failed — [{model, error}]. Сеть не бросает — ошибки в failed.
@@ -1154,8 +1266,9 @@ def _consensus_reads(im, taken=None, temperature=0, timeout=240):
         except Exception as e:
             return m, None, 0.0, '%s: %s' % (type(e).__name__, e)
 
-    with ThreadPoolExecutor(max_workers=len(CONSENSUS_MODELS)) as ex:
-        rows = list(ex.map(one, CONSENSUS_MODELS))
+    ms = tuple(models) if models else CONSENSUS_MODELS
+    with ThreadPoolExecutor(max_workers=len(ms)) as ex:
+        rows = list(ex.map(one, ms))
     answers, cost, failed = [], 0.0, []
     for m, pls, c, err in rows:
         cost += c
@@ -1166,7 +1279,7 @@ def _consensus_reads(im, taken=None, temperature=0, timeout=240):
     return answers, cost, failed
 
 
-def _consensus_round(im, taken=None, temperature=0, budget=None):
+def _consensus_round(im, taken=None, temperature=0, budget=None, models=None):
     """Консилиум: три модели читают фото, голосуют по каждой карте; спор решают цвет
     пикселей и кроп-переспрос, дубли — _apply_fixes. Возвращает
     (result, cost, warnings, fixes, info) — result в формате recognize['players'].
@@ -1175,7 +1288,8 @@ def _consensus_round(im, taken=None, temperature=0, budget=None):
     t_start = time.time()
     deadline = t_start + (budget if budget else CONSENSUS_BUDGET)
     answers, cost, failed = _consensus_reads(im, taken=taken, temperature=temperature,
-                                             timeout=max(5.0, deadline - time.time()))
+                                             timeout=max(5.0, deadline - time.time()),
+                                             models=models)
     warnings = ['%s: чтение не удалось (%s)' % (f['model'], f['error'][:120]) for f in failed]
     info = {'models': [MODEL_TITLES.get(m, m) for m, _ in answers],
             'failed': failed, 'votes': {}, 'unsure': [], 'seconds': 0.0}
@@ -1184,7 +1298,7 @@ def _consensus_round(im, taken=None, temperature=0, budget=None):
         info['seconds'] = round(time.time() - t_start, 1)
         return [], cost, warnings, [], info
 
-    order = {m: k for k, m in enumerate(CONSENSUS_MODELS)}
+    order = {m: k for k, m in enumerate(tuple(models) if models else CONSENSUS_MODELS)}
 
     def full(pls):
         return [p for p in pls if p.get('lines') and len(p.get('cards') or []) == 13]
@@ -2281,6 +2395,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, recognize_stats())
             return
+        if self.path.startswith('/api/exp/progress'):
+            dev, rcode, rerr = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(rcode, rerr)
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            jid = (q.get('job') or [''])[0][:64]
+            self._send(200, {'ok': True, 'job': EXP_JOBS.get(jid) or {'done': False, 'unknown': True}})
+            return
         if self.path.startswith('/api/recognize/progress'):
             dev, rcode, rerr = auth(self, allow_guest=False)
             if dev is None:
@@ -2738,6 +2861,22 @@ class Handler(BaseHTTPRequestHandler):
             if dev.get('id'):
                 LAST_ALT['d:%s' % dev['id']] = {'raw': raw, 'ts': time.time()}
             self._send(200, {'ok': True, 'bytes': len(raw)})
+            return
+        if self.path.startswith('/api/exp'):
+            dev, rcode, rerr = auth(self, allow_guest=False)
+            if dev is None:
+                self._send(rcode, rerr)
+                return
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > MAX_BODY:
+                self._send(413, {'ok': False, 'error': 'пустое или слишком большое фото (%d байт)' % n})
+                return
+            raw = self.rfile.read(n)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            jid = (q.get('job') or [''])[0][:64] or ('x' + secrets.token_hex(4))
+            _exp_set(jid, done=False, step='отправка фото', results=[], total=0, done_n=0)
+            threading.Thread(target=_exp_job_run, daemon=True, args=(jid, raw)).start()
+            self._send(202, {'ok': True, 'pending': True, 'job': jid})
             return
         if not self.path.startswith('/api/recognize'):
             self._send(404, {'ok': False, 'error': 'not found'})
