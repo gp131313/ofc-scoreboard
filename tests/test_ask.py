@@ -103,5 +103,31 @@ check('E1 reasoning_content fallback', txt == '{"players": []}', txt)
 # F: маршруты по моделям не задеты: haiku (MODEL_ALT) в REASONING_OFF, остальные нет
 check('F1 REASONING_OFF только для haiku', set(srv.REASONING_OFF) == {srv.MODEL_ALT}, srv.REASONING_OFF)
 
+# G: timeout — общий лимит на ответ, а не только на чтение сокета; без ретраев
+import time
+
+
+slow_calls = []
+
+
+def slow_urlopen(req, timeout=None):
+    slow_calls.append(1)
+    time.sleep(4)
+    return Resp({'choices': [{'message': {'content': '{"players": []}'}}]})
+
+
+saved_open = srv.urllib.request.urlopen
+srv.urllib.request.urlopen = slow_urlopen
+t_g = time.time()
+try:
+    srv.ask([{'type': 'text', 'text': 'x'}], timeout=0.5, model=srv.MODEL)
+    check('G1 медленный ответ -> TimeoutError', False, 'исключения не было')
+except TimeoutError as e:
+    el = time.time() - t_g
+    check('G1 медленный ответ -> TimeoutError не позже timeout, одна попытка (без ретраев)',
+          el < 1.5 and len(slow_calls) == 1, '%.1f с, попыток %d, %s' % (el, len(slow_calls), e))
+finally:
+    srv.urllib.request.urlopen = saved_open
+
 print('── ИТОГО: %d провалов' % fails)
 sys.exit(1 if fails else 0)

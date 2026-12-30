@@ -180,14 +180,14 @@ srv._ask_one_card = lambda *a: (asked.append(a), None)[1]
 # 4a. облако-verify ошиблось (Ac вместо As), база и ферма — As → 2:1, правки нет
 second = list(NAMES)
 second[0] = 'Ac'
-srv._verify_read = lambda im_, p_: (list(second), 0.0)
+srv._verify_read = lambda im_, p_, timeout=240: (list(second), 0.0)
 res, cost, warns, fixes = srv._verify_suits(img, [player()], result0(), 1, None, farm=[farm_ok[0]])
 check('4a голос фермы перевешивает ошибочный verify (2:1), без переспроса',
       res[0]['top'][0] == 'As' and not fixes and not warns and not asked,
       (res[0]['top'], fixes, warns, asked))
 
 # 4b. ферма ошиблась (Ac), облако-verify и база — As → 2:1, правки нет
-srv._verify_read = lambda im_, p_: (list(NAMES), 0.0)
+srv._verify_read = lambda im_, p_, timeout=240: (list(NAMES), 0.0)
 farm_err = list(NAMES)
 farm_err[0] = 'Ac'
 farm_only_err = [{'position': 'bottom', 'bbox': [0.0, 0.0, 1.0, 1.0],
@@ -200,7 +200,7 @@ check('4b ошибка фермы s<->c не портит верное чтен�
 
 # 4c. verify не ответило, ферма дала ошибочную s<->c → 1:1, цвет не различает
 #     → переспрос; переспрос вернул As → правки нет
-srv._verify_read = lambda im_, p_: (None, 0.0)
+srv._verify_read = lambda im_, p_, timeout=240: (None, 0.0)
 srv._ask_one_card = lambda *a: (asked.append(a), 'As')[1]
 res, cost, warns, fixes = srv._verify_suits(img, [player()], result0(), 1, None, farm=farm_only_err)
 check('4c verify упало, ферма спорит: решает кроп-переспрос (As), предупреждения нет',
@@ -235,7 +235,7 @@ def as_result(pls):
 
 farm_calls = []
 saved_w, saved_v, saved_f = srv._whole_players, srv._verify_suits, srv._farm_players
-srv._verify_suits = lambda im_, pls, result, deck_limit, taken=None, farm=None: (result, 0.01, [], [])
+srv._verify_suits = lambda im_, pls, result, deck_limit, taken=None, farm=None, deadline=None: (result, 0.01, [], [])
 
 
 def whole_ok(im_, temperature=0, taken=None, model=None, timeout=240):
@@ -287,8 +287,8 @@ def whole_dup_first(im_, temperature=0, taken=None, model=None, timeout=240):
 
 srv._whole_players = whole_dup_first
 srv._farm_players = farm_ok_fn
-srv._consensus_round = lambda im_, taken=None, temperature=0: ([], 0.01, [], [], {'models': []})
-srv._recognize_crops = lambda im_, taken=None, temperature=0: ([], 0.01, [])
+srv._consensus_round = lambda im_, taken=None, temperature=0, budget=None: ([], 0.01, [], [], {'models': []})
+srv._recognize_crops = lambda im_, taken=None, temperature=0, deadline=None: ([], 0.01, [])
 saved_c, saved_cr = srv._consensus_round, srv._recognize_crops
 try:
     srv.recognize(jpeg())

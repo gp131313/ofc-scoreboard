@@ -124,7 +124,7 @@ srv._ask_one_card = lambda *a: None
 # 3a. второе чтение дало 'As' (чёрная) там, где пиксели чёрные → правка применена
 second = list(NAMES)
 second[0] = 'As'
-srv._verify_read = lambda im, p: (list(second), 0.0)
+srv._verify_read = lambda im, p, timeout=240: (list(second), 0.0)
 srv._card_is_red = lambda *a: False
 res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, None)
 check('3a правка масти без дубля применена',
@@ -134,7 +134,7 @@ check('3a правка масти без дубля применена',
 # 3b. правка создаёт дубль ('Ah' -> 'Kh'); оба переспроса подтверждают дубль → первое
 second2 = list(NAMES)
 second2[0] = 'Kh'
-srv._verify_read = lambda im, p: (list(second2), 0.0)
+srv._verify_read = lambda im, p, timeout=240: (list(second2), 0.0)
 srv._card_is_red = lambda *a: True
 srv._ask_one_card = lambda *a: 'Kh'
 res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, None)
@@ -163,7 +163,7 @@ check('3e дубль: переспрос пары → Ah→Kh и Kh→Ks',
 srv._ask_one_card = lambda *a: 'Ad'
 second3 = list(NAMES)
 second3[0] = 'Ad'
-srv._verify_read = lambda im, p: (list(second3), 0.0)
+srv._verify_read = lambda im, p, timeout=240: (list(second3), 0.0)
 res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, ['Ad'])
 check('3f дубль с taken → первое чтение, предупреждение',
       any('масть не подтверждена: Ah/Ad' in w for w in warns)
@@ -178,7 +178,7 @@ except srv.JSONError as e:
     check('3g JSONError с raw', 'нет JSON' in str(e) and 'текст модели' in e.raw, (str(e), e.raw))
 
 # 3c. второе чтение не удалось → предупреждение, результат не тронут
-srv._verify_read = lambda im, p: (None, 0.0)
+srv._verify_read = lambda im, p, timeout=240: (None, 0.0)
 res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, None)
 check('3c второе чтение не удалось → предупреждение',
       any('не удалось' in w for w in warns) and not fixes, (warns, res))

@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image
@@ -104,14 +104,11 @@ def _ladder_steps(ladder):
 # 'd:<dev_id>' -> {'raw': bytes, 'ts': float}. При эскалации читаем его, а не тот же снимок.
 LAST_ALT = {}
 LAST_ALT_TTL = 90
-# Сколько секунд максимум длится эскалация: дольше пользователь ждать не будет
-# (окно распознавания показывает ход и время, есть кнопка «Отмена»). Первая ступень
-# всегда запускается. 180 с (30.12.2026): при медленных ответах RouterAI шаг 1 + консилиум
-# съедали 132 с, и кропы Pro не запускались вовсе.
-ESC_DEADLINE = 180
-# Жёсткий предел, когда ни одна ступень ещё не дала даже «грязного» результата
-# (ошибки модели / пустые ответы): лучше подождать дольше, чем вернуть «ничего не найдено».
-ESC_DEADLINE_HARD = 300
+# Сколько секунд максимум ждёт пользователь (решение владельца 30.12.2026): 30 с.
+# Успели прочитать и эскалировать — отдаём результат; не успели — отдаём лучшее, что
+# есть (с предупреждением), а остальное пользователь правит вручную или переснимает.
+# Дедлайн действует на всё: таймаут первой ступени, бюджет консилиума, кропы и сверку мастей.
+ESC_DEADLINE = 30
 # Последние фото раскладов по месту (кто снимал): нужны, чтобы при дублях
 # перечитать проблемное фото без повторной съёмки.
 LAST_PHOTOS = {}
@@ -504,23 +501,40 @@ def ask(content_blocks, max_tokens=4000, timeout=240, temperature=0, model=None)
     if mname in REASONING_OFF:            # мышление модели выключено (см. REASONING_OFF)
         body['reasoning'] = REASONING_OFF[mname]
     payload = json.dumps(body).encode()
+
+    def _post():
+        with ASK_SEM:                          # не больше 4 запросов к RouterAI разом
+            req = urllib.request.Request(BASE + '/chat/completions', data=payload,
+                                         headers={'Authorization': 'Bearer ' + api_key(),
+                                                  'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+
     d = None
     last = None
     for attempt in range(1, ASK_ATTEMPTS + 1):
         try:
-            with ASK_SEM:                      # не больше 4 запросов к RouterAI разом
-                req = urllib.request.Request(BASE + '/chat/completions', data=payload,
-                                             headers={'Authorization': 'Bearer ' + api_key(),
-                                                      'Content-Type': 'application/json'})
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    d = json.load(r)
+            # timeout — лимит на ВЕСЬ ответ, а не только на отдельное чтение сокета:
+            # urlopen(timeout=) у RouterAI не срабатывал (тело отдаётся частями —
+            # при timeout=30 запрос шёл 47 с). Запрос идёт в рабочем потоке, ждём
+            # результат не дольше timeout; не дождались — TimeoutError (без ретрая).
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='ask')
+            fut = pool.submit(_post)
+            try:
+                d = fut.result(timeout=timeout)
+            except FutureTimeout:
+                pool.shutdown(wait=False)      # поток доработает и умрёт по таймауту сокета
+                raise TimeoutError('ответ модели не получен за %.0f с' % timeout)
+            pool.shutdown(wait=False)
             break
         except Exception as e:
             last = e
             log_event({'event': 'ask_error', 'attempt': attempt,
                        'error': '%s: %s' % (type(e).__name__, e)})
-            # Таймаут повторять бессмысленно: ждём столько же ещё раз — только теряем время
-            if attempt < ASK_ATTEMPTS and not isinstance(e, (TimeoutError, socket.timeout)):
+            # Таймаут не повторяем: ждать столько же ещё раз — только терять время
+            if isinstance(e, (TimeoutError, socket.timeout)):
+                break
+            if attempt < ASK_ATTEMPTS:
                 time.sleep(2.0 * attempt)
     if d is None:
         raise last
@@ -825,7 +839,7 @@ def _bbox_iou(a, b):
     return inter / big if big > 0 else 0.0
 
 
-def _verify_read(im, p):
+def _verify_read(im, p, timeout=240):
     """Второе чтение мастей: всё фото целиком (P_WHOLE), но другой моделью (MODEL_VERIFY).
 
     Раньше читали «сетку» увеличенных кропов одним запросом — оказалось хуже по всем
@@ -838,7 +852,7 @@ def _verify_read(im, p):
     Возвращает ([card]*13 в каноническом порядке | None, cost)."""
     try:
         txt, c = ask([{'type': 'text', 'text': P_WHOLE}, img_block(im, 1200)],
-                     max_tokens=4000, model=MODEL_VERIFY)
+                     max_tokens=4000, model=MODEL_VERIFY, timeout=timeout)
     except Exception as e:
         log_event({'event': 'verify_error', 'error': '%s: %s' % (type(e).__name__, e)})
         return None, 0.0
@@ -1068,7 +1082,7 @@ def _apply_fixes(im, pls, result, per, deck_limit, taken, deadline=None):
     return result, warnings, fixes_all
 
 
-def _verify_suits(im, pls, result, deck_limit, taken, farm=None):
+def _verify_suits(im, pls, result, deck_limit, taken, farm=None, deadline=None):
     """Второе чтение мастей (всё фото, другая модель) + сверка с первым чтением.
     Расхождения решает цвет пикселей карты, а если цвет не различает — точечный переспрос.
     Правки применяются по одной карте; если правка создаёт дубль (карта уже есть в руке
@@ -1091,7 +1105,8 @@ def _verify_suits(im, pls, result, deck_limit, taken, farm=None):
             canon = _cards_canon(cards)
         except Exception:
             return i, None, None, cost, warns, fixes, unsure
-        second, c = _verify_read(im, p)
+        left = (deadline - time.time()) if deadline is not None else 240
+        second, c = (None, 0.0) if left < 3 else _verify_read(im, p, timeout=max(3.0, left))
         cost += c
         if not second:
             warns.append('%s: второе чтение мастей не удалось' % p['position'])
@@ -1101,7 +1116,7 @@ def _verify_suits(im, pls, result, deck_limit, taken, farm=None):
             readings.append(farm_cards)
         if not readings:
             return i, canon, None, cost, warns, fixes, unsure
-        new_cards, fixes, unsure = _reconcile_multi(im, canon, readings)
+        new_cards, fixes, unsure = _reconcile_multi(im, canon, readings, deadline=deadline)
         return i, canon, new_cards, cost, warns, fixes, unsure
 
     jobs = list(enumerate(pls))
@@ -1121,7 +1136,7 @@ def _verify_suits(im, pls, result, deck_limit, taken, farm=None):
         if new_cards is None:
             continue
         per[i] = (canon, new_cards, unsure)
-    result, w2, fixes_all = _apply_fixes(im, pls, result, per, deck_limit, taken)
+    result, w2, fixes_all = _apply_fixes(im, pls, result, per, deck_limit, taken, deadline=deadline)
     warnings += w2
     return result, cost, warnings, fixes_all
 
@@ -1325,7 +1340,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
         if sc:
             return None, sc
         if path == 'whole':
-            result, c3, w3, fixes = _verify_suits(cur_im or im, pls, result, deck_limit, taken, farm=farm)
+            result, c3, w3, fixes = _verify_suits(cur_im or im, pls, result, deck_limit, taken, farm=farm,
+                                                 deadline=deadline)
             cost_add(c3)
             warnings.extend(w3)
             if fixes:
@@ -1343,17 +1359,20 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
 
     # Лестница эскалации: быстрый путь (whole) -> второй кадр серии (или повтор) -> другая модель
     # -> кропы -> кропы со второго кадра. Останавливаемся на первом положительном результате.
+    # Время — не больше ESC_DEADLINE на всё распознавание: новая ступень не стартует, если
+    # на неё осталось меньше 5 с.
+    deadline = t0 + ESC_DEADLINE
     for step, (mode, model, temp, label, use_alt, est) in enumerate(ladder):
-        if step and time.time() - t0 > ESC_DEADLINE:
-            if best is not None or time.time() - t0 > ESC_DEADLINE_HARD:
-                warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
-                break
+        if step and deadline - time.time() < 5:
+            warnings.append('эскалация остановлена по времени (%d с)' % ESC_DEADLINE)
+            break
         tried = step + 1
         step_t0 = time.time()
         cur_im = im_alt if (use_alt and im_alt is not None) else im
         note(tried, label, None, model, est, step_t0)
         if mode == 'consensus':
-            result, c, w2, fixes5, cinfo = _consensus_round(cur_im, taken=taken, temperature=temp)
+            result, c, w2, fixes5, cinfo = _consensus_round(
+                cur_im, taken=taken, temperature=temp, budget=max(5.0, deadline - time.time()))
             consensus_box['info'] = cinfo
             cost_add(c)
             warnings.extend(w2)
@@ -1395,7 +1414,8 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 fth = threading.Thread(target=_farm_job, daemon=True)
                 fth.start()
             try:
-                pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model)
+                pls, c = _whole_players(cur_im, temperature=temp, taken=taken, model=model,
+                                        timeout=max(5.0, deadline - time.time()))
             except Exception as e:
                 log_event({'event': 'whole_error', 'attempt': tried, 'model': model,
                            'error': '%s: %s' % (type(e).__name__, e),
@@ -1405,7 +1425,9 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 continue
             cost_add(c)
             if fth is not None:
-                fth.join(max(0.5, FARM_TIMEOUT - (time.time() - step_t0)))
+                # ждём локальный голос не дольше дедлайна: ферма не должна тянуть шаг за 30 с
+                fth.join(max(0.5, min(FARM_TIMEOUT - (time.time() - step_t0),
+                                     deadline - time.time())))
             farm_pls = farm_box.get('pls')
             if not pls:
                 warnings.append(label + ': расклады не найдены')
@@ -1431,7 +1453,7 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                 best = (sc, result, 'whole', pls, deck_limit)
             continue
         # режим 'crops': bbox + кроп на каждого (pro-модель) — медленно, но точнее
-        result, c2, w2 = _recognize_crops(cur_im, taken=taken, temperature=temp)
+        result, c2, w2 = _recognize_crops(cur_im, taken=taken, temperature=temp, deadline=deadline)
         cost_add(c2)
         warnings.extend(w2)
         deck_limit = 2 if len(result) > 4 else 1
@@ -1460,13 +1482,15 @@ def recognize(raw_jpeg, taken=None, progress=None, alt_jpeg=None):
                     'seconds': round(time.time() - t0, 1), 'cost': round(cost_box[0], 2)})
 
 
-def _recognize_crops(im, taken=None, temperature=0):
+def _recognize_crops(im, taken=None, temperature=0, deadline=None):
+    def _tmo():
+        return max(5.0, deadline - time.time()) if deadline is not None else 240
     """Старый путь: bbox всех раскладов (pro) + кроп на каждого + ретраи дублей."""
     W, H = im.size
     cost = 0.0
     warnings = []
 
-    txt, c = ask([{'type': 'text', 'text': P_BBOX}, img_block(im, 1200)], model=MODEL_PRO)
+    txt, c = ask([{'type': 'text', 'text': P_BBOX}, img_block(im, 1200)], model=MODEL_PRO, timeout=_tmo())
     cost += c
     boxes = parse_json(txt)
     players = boxes.get('players') or []
@@ -1503,7 +1527,7 @@ def _recognize_crops(im, taken=None, temperature=0):
         pos, vals, box = job
         crop = im.crop(box)
         ct, c2 = ask([{'type': 'text', 'text': P_CARDS + taken_hint(taken)}, img_block(crop, 1400)],
-                     model=MODEL_PRO, temperature=temperature)
+                     model=MODEL_PRO, temperature=temperature, timeout=_tmo())
         warn = None
         try:
             lines = cards_to_lines(parse_cards_xy(ct))
@@ -1550,7 +1574,7 @@ def _recognize_crops(im, taken=None, temperature=0):
             hint = P_CARDS + '\nУ других игроков уже есть карты: ' + ', '.join(others) + \
                 ' — этих карт в данной руке быть не может.'
             ct, c2 = ask([{'type': 'text', 'text': hint}, img_block(crop, 1400)],
-                         temperature=0.35, model=MODEL_PRO)
+                         temperature=0.35, model=MODEL_PRO, timeout=_tmo())
             try:
                 cand = cards_to_lines(parse_cards_xy(ct))
             except Exception:

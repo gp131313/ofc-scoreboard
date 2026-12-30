@@ -72,17 +72,17 @@ def fake_whole(im, temperature=0, taken=None, model=None, timeout=240):
     return whole_of(p), 0.01
 
 
-def fake_cons(im, taken=None, temperature=0):
+def fake_cons(im, taken=None, temperature=0, budget=None):
     calls.append('consensus')
     return as_result(p), 0.05, [], [], {'models': ['consensus'], 'votes': {}, 'unsure': [], 'unsure_count': 0}
 
 
-def fake_crops(im, taken=None, temperature=0):
+def fake_crops(im, taken=None, temperature=0, deadline=None):
     calls.append('crops')
     return as_result(p), 0.3, []
 
 
-def fake_verify(im, pls, result, deck_limit, taken=None, farm=None):
+def fake_verify(im, pls, result, deck_limit, taken=None, farm=None, deadline=None):
     return result, 0.02, ['bottom: масть не подтверждена: Jc/Js'], []
 
 
@@ -110,7 +110,7 @@ check('U2d предупреждение о масти осталось в отв
 # 3. если и консилиум не помог — отдаётся лучшее, предупреждение об эскалации
 calls2 = []
 srv._whole_players = lambda im, temperature=0, taken=None, model=None, timeout=240: (calls2.append('whole'), (whole_of(p), 0.01))[1]
-srv._consensus_round = lambda im, taken=None, temperature=0: (calls2.append('consensus'),
+srv._consensus_round = lambda im, taken=None, temperature=0, budget=None: (calls2.append('consensus'),
                                                                (as_result(p), 0.05, [], [], {'unsure_count': 1}))[1]
 srv._recognize_crops = fake_crops
 srv._verify_suits = fake_verify

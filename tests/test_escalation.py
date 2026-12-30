@@ -72,7 +72,7 @@ def run(whole_answers, cons_answers, crops_answer, taken=None, alt=None):
             return [], 0.01
         return whole_of(*a), 0.01
 
-    def fake_cons(im, taken=None, temperature=0):
+    def fake_cons(im, taken=None, temperature=0, budget=None):
         calls.append(('consensus', temperature))
         imgs.append(im)
         a = ca.pop(0) if ca else None
@@ -80,14 +80,14 @@ def run(whole_answers, cons_answers, crops_answer, taken=None, alt=None):
             return [], 0.01, [], [], {'models': []}
         return a, 0.01, [], [], {'models': ['consensus'], 'votes': {}}
 
-    def fake_crops(im, taken=None, temperature=0):
+    def fake_crops(im, taken=None, temperature=0, deadline=None):
         calls.append(('crops', temperature))
         return crops_answer
 
     orig_w, orig_c, orig_cr, orig_v, orig_f = (srv._whole_players, srv._consensus_round,
                                                srv._recognize_crops, srv._verify_suits, srv._farm_players)
     srv._whole_players, srv._consensus_round, srv._recognize_crops = fake_whole, fake_cons, fake_crops
-    srv._verify_suits = lambda im, pls, result, deck_limit, taken=None, farm=None: (result, 0.01, [], [])
+    srv._verify_suits = lambda im, pls, result, deck_limit, taken=None, farm=None, deadline=None: (result, 0.01, [], [])
     srv._farm_players = lambda im, taken=None, timeout=None: (_ for _ in ()).throw(RuntimeError('нет фермы'))
     prog = []
     try:
@@ -167,20 +167,20 @@ check('T5h неподтверждённая масть — проблема дл
 # T5i: консилиум дал все 13 карт, но одну масть не подтвердил (unsure_count) — это проблема,
 # лестница продолжается до кропов (жалоба 29.12: «эскалация не произошла, масть неверная»)
 calls_u = []
-def whole_dup(im, temperature=0, taken=None, model=None):
+def whole_dup(im, temperature=0, taken=None, model=None, timeout=240):
     calls_u.append(('whole', temperature))
     return whole_of(ph(0), ph(13, bad_card=DECK[0])), 0.01
-def cons_unsure(im, taken=None, temperature=0):
+def cons_unsure(im, taken=None, temperature=0, budget=None):
     calls_u.append(('consensus', temperature))
     return as_result(ph(0)), 0.01, ['bottom: масть не подтверждена: Qs/Qh'], [], \
         {'models': ['consensus'], 'votes': {}, 'unsure_count': 1}
-def crops_ok(im, taken=None, temperature=0):
+def crops_ok(im, taken=None, temperature=0, deadline=None):
     calls_u.append(('crops', temperature))
     return as_result(ph(0)), 0.5, []
 orig_w, orig_c, orig_cr, orig_v, orig_f = (srv._whole_players, srv._consensus_round,
                                            srv._recognize_crops, srv._verify_suits, srv._farm_players)
 srv._whole_players, srv._consensus_round, srv._recognize_crops = whole_dup, cons_unsure, crops_ok
-srv._verify_suits = lambda im, pls, result, deck_limit, taken=None, farm=None: (result, 0.01, [], [])
+srv._verify_suits = lambda im, pls, result, deck_limit, taken=None, farm=None, deadline=None: (result, 0.01, [], [])
 srv._farm_players = lambda im, taken=None, timeout=None: (_ for _ in ()).throw(RuntimeError('нет фермы'))
 try:
     res_u = srv.recognize(jpeg(), taken=None, progress=None, alt_jpeg=None)
@@ -198,7 +198,28 @@ res, prog, calls = run([[ph(0), ph(13, bad_card=DECK[0])]], [dup1, dup1],
                        (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, []))
 check('T0 дедлайн: 1 ступень и остановка по времени',
       len(calls) == 1 and any('остановлена по времени' in w for w in (res.get('warnings') or [])), (calls, res))
-srv.ESC_DEADLINE = 180
+srv.ESC_DEADLINE = 30
+
+# T0b: таймаут первой ступени не больше дедлайна (30 с), то же для бюджета консилиума
+_seen_tmo = []
+
+
+def _w_chk(im, temperature=0, taken=None, model=None, timeout=240):
+    _seen_tmo.append(timeout)
+    raise RuntimeError('стоп-тест')
+
+
+saved_w0 = (srv._whole_players, srv._consensus_round, srv._recognize_crops, srv._verify_suits)
+srv._whole_players = _w_chk
+srv._consensus_round = lambda *a, **k: ([], 0.0, [], [], {})
+srv._recognize_crops = lambda *a, **k: ([], 0.0, [])
+srv._verify_suits = lambda *a, **k: ([], 0.0, [], [])
+try:
+    srv.recognize(jpeg(color=(20, 40, 60)))
+finally:
+    (srv._whole_players, srv._consensus_round, srv._recognize_crops, srv._verify_suits) = saved_w0
+check('T0b первая ступень ждёт не дольше дедлайна (30 с)',
+      _seen_tmo and 5 <= _seen_tmo[0] <= 30, _seen_tmo)
 
 # TA: второй кадр серии — вторая ступень (консилиум) читает его (другое фото)
 ALT = jpeg(color=(20, 200, 60))

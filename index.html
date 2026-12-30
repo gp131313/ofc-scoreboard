@@ -299,20 +299,7 @@ svg.chart{width:100%; height:auto; display:block;}
 .recog-pct{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.65); letter-spacing:.3px; pointer-events:none}
 .recog-now{font-size:14px; font-weight:700; margin:2px 0 3px}
 .recog-sub{font-size:12px; color:var(--dim); margin-bottom:4px}
-.recog-steps{list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:3px}
-.recog-steps li{display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:8px; font-size:12.5px; color:#8f9bb0; background:rgba(255,255,255,.025)}
-.recog-steps li .ico{flex:0 0 20px; width:20px; text-align:center; font-weight:800}
-.recog-steps li .lbl{flex:1 1 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.recog-steps li .mdl{flex:0 0 auto; font-size:11.5px; color:#7f8ea6; white-space:nowrap}
-.recog-steps li.cur{background:rgba(77,171,247,.16); color:#eaf2ff; box-shadow:inset 0 0 0 1px rgba(77,171,247,.45)}
-.recog-steps li.cur .mdl{color:#9ecbff; font-weight:700}
-.recog-steps li.done{color:#63e6be}
-.recog-steps li.done .ico{color:#63e6be}
-.recog-steps li .why{flex:0 0 auto; font-size:11px; font-weight:700; color:#ffb86b; white-space:nowrap}
 @media (max-width:520px){
-  .recog-steps li{flex-wrap:wrap; row-gap:1px}
-  .recog-steps li .lbl{white-space:normal; flex:1 1 calc(100% - 28px); line-height:1.15}
-  .recog-steps li .mdl{flex:0 0 100%; padding-left:28px}
 }
 .spinner{width:34px; height:34px; border-radius:50%; border:4px solid #2c3748; border-top-color:var(--accent);
   animation:spin 1s linear infinite; margin:14px auto;}
@@ -788,7 +775,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v128';
+const APP_VERSION = 'ofc-v129';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2063,8 +2050,7 @@ async function reescalate(opts){
       '<div class="recog-sub">всего ' + sec + ' с' +
         (p && p.problems ? ' · ' + escapeHtml(p.problems) : '') + '</div>' +
       '<div class="recog-bar' + (tr > 1 ? ' warn' : '') + '"><i style="width:' + w + '%"></i>' +
-        '<span class="recog-pct">' + w + '%</span></div>' +
-      (p && p.steps ? '<ol class="recog-steps">' + recogStepsHtml(p.steps, tr) + '</ol>' : '');
+        '<span class="recog-pct">' + w + '%</span></div>';
   };
   paint({});
   try {
@@ -3968,37 +3954,18 @@ function showRecognized(d){
 }
 
 let lastRecognitionPhoto = null;
-let lastCaptureTimings = null;   // этапы съёмки (мс): ожидание камеры, кадры, кодирование — показываем в окне распознавания
 let lastRecognitionAlt = null;   // второй кадр серии: уйдёт на сервер заранее, читается при эскалации
 
-/* Список ожидаемых шагов распознавания: номер, этап и модель (данные с сервера, p.steps).
-   Пройденные — ✓, текущий — ▶ (подсвечен), ожидающие — номер серым. */
-function recogStepsHtml(steps, cur, probs){
-  if (!steps || !steps.length) return '';
-  const pr = probs || {};
-  let h = '';
-  steps.forEach((s, i) => {
-    const no = Number(s.no) || (i + 1);
-    const isDone = cur && no < cur, isCur = cur && no === cur;
-    const why = isDone && pr[no] ? '<span class="why">' + escapeHtml(String(pr[no])) + '</span>' : '';
-    h += '<li class="' + (isDone ? 'done' : (isCur ? 'cur' : '')) + '">' +
-      '<span class="ico">' + (isDone ? '✓' : (isCur ? '▶' : String(no))) + '</span>' +
-      '<span class="lbl">' + escapeHtml(s.label || '') + '</span>' + why +
-      '<span class="mdl">' + escapeHtml(s.model || '') + '</span></li>';
-  });
-  return h;
-}
-
-/* Ход распознавания: крупная полоса с процентом, текущий шаг с именем модели и
-   полный список ожидаемых шагов (кто сейчас читает, что будет дальше). */
+/* Ход распознавания: текущий шаг с именем модели, время и полоса с процентом.
+   Список шагов и строку про съёмку убрали (30.12.2026): при лимите в 30 с лестница
+   редко идёт дальше второй ступени — пользы от списка нет, только шум. */
 function renderRecogProgress(p, t0){
   const esc = $('recog-esc'), bar = $('recog-bar'), fill = $('recog-fill'), msg = $('recog-msg'),
-        pct = $('recog-pct'), stepsEl = $('recog-steps');
+        pct = $('recog-pct');
   if (!bar || !fill) return;
   const tr = Number(p && p.try) || 0;
   const mx = Number(p && p.max) || 5;
   const est = Number(p && p.step_est) || 9;
-  if (p && p.problems && tr > 0) recogStepProb[tr] = p.problems;   // почему ступень не подошла
   // Сервер шлёт снимок счётчиков только в начале и конце ступени (p.seconds —
   // всего с начала, p.step_seconds — в текущей ступени). Раньше на втором шаге
   // step_seconds приходил 0 и брался фолбэк «0 для tr>1» — полоса схлопывалась
@@ -4024,15 +3991,13 @@ function renderRecogProgress(p, t0){
       ? 'Подготовка: фото уходит на сервер распознавания…'
       : (tr > 1 ? '<span class="badge warn">эскалация</span> ' : '') +
         'Шаг ' + tr + ' из ' + mx + (stage ? ' — ' + escapeHtml(stage) : '') +
-        (model ? ' · <b>' + escapeHtml(model) + '</b>' : '') + ' (~' + est + ' с)';
+        (model ? ' · <b>' + escapeHtml(model) + '</b>' : '');
   }
   // Переход на следующую ступень должен быть заметным: заголовок окна, тост и вспышка
   // строки статуса. Раньше текст просто менялся — со стороны это выглядело как «зависло».
   const boxEl = $('modal-box');
   const prevTr = boxEl && boxEl.dataset.recogTry ? Number(boxEl.dataset.recogTry) : 0;
   if (boxEl && tr !== prevTr){
-    // проблемы, из-за которых ступень не подошла, — подписать в списке шагов
-    recogStepTry = tr;
     boxEl.dataset.recogTry = String(tr);
     const h2 = boxEl.querySelector('h2');
     if (h2) h2.textContent = tr > 1
@@ -4048,12 +4013,7 @@ function renderRecogProgress(p, t0){
     esc.textContent = (tr > 1 ? 'Эскалация: первый проход не дал чистого расклада'
         + (p && p.problems ? ' (' + p.problems + ')' : '') + ' · ' : '') +
       'всего ' + sec + ' с' + (kRaw >= 1 ? ' · идёт дольше обычного' : '') +
-      (p && p.verify ? ' · масти сверяет ' + p.verify : '') +
-      (tr <= 1 && p && p.farm ? ' · рядом читает локальная Ферма Gemma 4 26B (0 ₽)' : '');
-  }
-  if (stepsEl && p && p.steps){
-    const html = recogStepsHtml(p.steps, tr, recogStepProb);
-    if (stepsEl.dataset.sig !== html){ stepsEl.innerHTML = html; stepsEl.dataset.sig = html; }
+      ' · максимум ' + Math.round(MAX_RECOG_SEC) + ' с';
   }
 }
 
@@ -4087,7 +4047,7 @@ async function waitJob(job, t0, onProgress, timeoutMs){
 
 let recogBusy = false;      // идёт распознавание (второе «Снять» ждёт, а не плодит задачи)
 let recogCancelJob = '';    // job, ожидание которого пользователь отменил кнопкой «Отмена»
-let recogStepProb = {}, recogStepTry = 0;   // проблемы пройденных ступеней (подпись в списке шагов)
+const MAX_RECOG_SEC = 30;   // столько максимум ждём распознавание (сервер: ESC_DEADLINE)
 /* Отмена ожидания распознавания: пользователь не обязан ждать эскалацию до конца.
    Прячем окно прогресса, отпускаем recogBusy (в finally runRecognition) — можно
    сразу переснять стол или вбить карты вручную. Задача на сервере досчитается сама,
@@ -4109,19 +4069,10 @@ async function runRecognition(photo, altPhoto){
   openModal('<h2>Распознаю расклады…</h2>' +
     '<div id="recog-msg" class="recog-now">Подготовка: фото уходит на сервер распознавания…</div>' +
     '<div id="recog-esc" class="recog-sub"></div>' +
-    '<div id="recog-cap" class="recog-sub"></div>' +
     '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i><span class="recog-pct" id="recog-pct">0%</span></div>' +
-    '<ol class="recog-steps" id="recog-steps"></ol>' +
     '<div class="row modal-actions" style="margin-top:10px"><button class="btn" id="recog-cancel" onclick="cancelRecognition()">Отмена — пересниму стол</button></div>');
   $('modal-box').dataset.recogTry = '0';
   $('modal-box').dataset.recogJob = job;
-  recogStepProb = {}; recogStepTry = 0;
-  if (lastCaptureTimings){
-    const t = lastCaptureTimings;
-    const ce = $('recog-cap');
-    if (ce) ce.textContent = 'Съёмка ' + (t.total / 1000).toFixed(1).replace('.', ',') + ' с: ожидание камеры ' +
-      (t.warm + t.settle) + ' мс · кадры ' + t.shots + ' мс · кодирование ' + t.enc + ' мс';
-  }
   const t0 = Date.now();
   try {
     // Карты, уже выложенные у других игроков: при одной колоде (до 4 игроков)
@@ -4459,7 +4410,6 @@ async function stageTakeShot(){
   stageCamStop();
   lastRecognitionPhoto = cap.best;
   lastRecognitionAlt = cap.alt || null;
-  lastCaptureTimings = cap.timings || null;
   await runRecognition(cap.best, lastRecognitionAlt);
 }
 async function photoSecureUrl(){
@@ -4490,7 +4440,6 @@ $('file-photo').onchange = async (e) => {
   e.target.value = '';
   try {
     lastRecognitionPhoto = await shrinkPhoto(f, 1600, 0.85);
-    lastCaptureTimings = null;   // фото из галереи — этапов съёмки нет
     lastRecognitionAlt = null;
     await runRecognition(lastRecognitionPhoto);
   } catch (err) {
