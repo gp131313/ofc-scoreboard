@@ -198,7 +198,7 @@ res, prog, calls = run([[ph(0), ph(13, bad_card=DECK[0])]], [dup1, dup1],
                        (as_result(ph(0), ph(13, bad_card=DECK[0])), 0.5, []))
 check('T0 дедлайн: 1 ступень и остановка по времени',
       len(calls) == 1 and any('остановлена по времени' in w for w in (res.get('warnings') or [])), (calls, res))
-srv.ESC_DEADLINE = 120
+srv.ESC_DEADLINE = 180
 
 # TA: второй кадр серии — вторая ступень (консилиум) читает его (другое фото)
 ALT = jpeg(color=(20, 200, 60))
