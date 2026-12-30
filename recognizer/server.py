@@ -178,6 +178,7 @@ def _recognize_job_run(job, raw, taken, alt, dev, t0, ip):
     except Exception as e:
         log_event({'event': 'error', 'ip': ip, 'bytes': len(raw),
                    'error': '%s: %s' % (type(e).__name__, e), 'wall': round(time.time() - t0, 1)})
+        _save_problem_photo(raw, None, 'error', alt)
         _job_set(job, done=True, error='%s: %s' % (type(e).__name__, e),
                  seconds=round(time.time() - t0, 1))
         return
@@ -191,6 +192,7 @@ def _recognize_job_run(job, raw, taken, alt, dev, t0, ip):
             LAST_PHOTOS['p:%d' % item['slot']] = item
         if dev.get('id'):
             LAST_PHOTOS['d:%s' % dev['id']] = item
+    _save_problem_photo(raw, res, 'recognize', alt)
     log_event({'event': 'recognize', 'ip': ip, 'bytes': len(raw),
                'path': res.get('path'), 'tries': res.get('tries'), 'escalated': res.get('escalated'),
                'players': len(res.get('players') or []),
@@ -217,6 +219,13 @@ def _recognize_again_job_run(job, slot, taken2, dev, who):
                    'error': '%s: %s' % (type(e).__name__, e)})
         _job_set(job, done=True, error='%s: %s' % (type(e).__name__, e))
         return
+    try:
+        rec = (LAST_PHOTOS.get('p:%d' % slot) if isinstance(slot, int) and not isinstance(slot, bool)
+               else LAST_PHOTOS.get('d:%s' % dev.get('id'))) or {}
+        if rec.get('raw') and code == 200:
+            _save_problem_photo(rec['raw'], res, 'again', rec.get('alt'))
+    except Exception:
+        pass
     log_event({'event': 'recognize_again', 'slot': slot, 'by': who, 'code': code,
                'path': res.get('path'), 'tries': res.get('tries'),
                'warnings': res.get('warnings') or [], 'seconds': res.get('seconds'),
@@ -226,6 +235,51 @@ def _recognize_again_job_run(job, slot, taken2, dev, who):
                  tries=res.get('tries'), stage='готово', problems=0, result=res)
     else:
         _job_set(job, done=True, error=res.get('error') or ('код %s' % code))
+
+
+# ── Проблемные распознавания (фото для разбора) ────────────────────────────────
+# Владелец (30.12.2026): «в игре, когда будет ошибка (пользователь переснимает или правит
+# вручную) — зафиксируй фото, проведи исследование и дай рекомендацию». Сервер сохраняет
+# фото распознавания с предупреждениями/эскалацией/ошибкой в PROBLEM_DIR (+ .json с
+# метаданными); чистое распознавание не сохраняется. Разбор — scripts/exp_report.py.
+PROBLEM_DIR = os.environ.get('OFC_PROBLEM_DIR') or os.path.expanduser('~/.hermes/state/ofc-problems')
+PROBLEM_MAX = 200
+
+
+def _save_problem_photo(raw, res=None, kind='recognize', alt=None):
+    """Сохранить фото проблемного распознавания (вернёт имя файла или None)."""
+    try:
+        w = (res or {}).get('warnings') or []
+        tries = (res or {}).get('tries') or 0
+        if res is not None and not w and tries <= 1 and res.get('ok'):
+            return None
+        os.makedirs(PROBLEM_DIR, exist_ok=True)
+        base = time.strftime('%Y%m%d-%H%M%S') + '-' + kind
+        with open(os.path.join(PROBLEM_DIR, base + '.jpg'), 'wb') as f:
+            f.write(raw)
+        meta = {'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'kind': kind, 'file': base + '.jpg',
+                'warnings': w, 'tries': tries, 'path': (res or {}).get('path'),
+                'seconds': (res or {}).get('seconds'), 'cost': (res or {}).get('cost'),
+                'model': (res or {}).get('model'), 'attempts': (res or {}).get('attempts'),
+                'consensus': (res or {}).get('consensus')}
+        if alt:
+            with open(os.path.join(PROBLEM_DIR, base + '-alt.jpg'), 'wb') as f:
+                f.write(alt)
+            meta['alt'] = base + '-alt.jpg'
+        with open(os.path.join(PROBLEM_DIR, base + '.json'), 'w', encoding='utf-8') as f:
+            json.dump(meta, f, ensure_ascii=False, indent=1)
+        files = sorted(x for x in os.listdir(PROBLEM_DIR) if x.endswith('.jpg') and not x.endswith('-alt.jpg'))
+        for x in files[:-PROBLEM_MAX]:
+            for nm in (x[:-4] + '.jpg', x[:-4] + '.json', x[:-4] + '-alt.jpg'):
+                try:
+                    os.remove(os.path.join(PROBLEM_DIR, nm))
+                except Exception:
+                    pass
+        log_event({'event': 'problem_saved', 'file': base + '.jpg', 'tries': tries, 'warnings': w[:4]})
+        return base + '.jpg'
+    except Exception as e:
+        log_event({'event': 'problem_save_error', 'error': '%s: %s' % (type(e).__name__, e)})
+        return None
 
 
 # ── Стенд экспериментов (/exp.html, /api/exp) ─────────────────────────────────────
@@ -2860,6 +2914,13 @@ class Handler(BaseHTTPRequestHandler):
                 log_event({'event': 'again_error', 'slot': slot, 'error': '%s: %s' % (type(e).__name__, e)})
                 self._send(500, {'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
                 return
+            try:
+                rec = (LAST_PHOTOS.get('p:%d' % slot) if isinstance(slot, int) and not isinstance(slot, bool)
+                       else LAST_PHOTOS.get('d:%s' % dev.get('id'))) or {}
+                if rec.get('raw') and code == 200:
+                    _save_problem_photo(rec['raw'], res, 'again', rec.get('alt'))
+            except Exception:
+                pass
             log_event({'event': 'recognize_again', 'slot': slot, 'by': who, 'code': code,
                        'path': res.get('path'), 'tries': res.get('tries'),
                        'warnings': res.get('warnings') or [], 'seconds': res.get('seconds'),
