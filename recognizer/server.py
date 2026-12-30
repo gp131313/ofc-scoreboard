@@ -333,7 +333,7 @@ def _exp_job_run(job, raw):
         _exp_set(job, done=True, step='готово', done_n=len(tests), results=results,
                  file=fname, wall=round(time.time() - t_all, 1))
         log_event({'event': 'exp', 'file': fname, 'wall': round(time.time() - t_all, 1),
-                   'rows': [{k: r.get(k) for k in ('name', 'sec', 'cost', 'score', 'error')}
+                   'rows': [{k: r.get(k) for k in ('name', 'sec', 'cost', 'score', 'error', 'cards')}
                             for r in results]})
     except Exception as e:
         _exp_set(job, done=True, error='%s: %s' % (type(e).__name__, e))
