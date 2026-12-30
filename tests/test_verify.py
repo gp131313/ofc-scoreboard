@@ -159,15 +159,15 @@ check('3e дубль: переспрос пары → Ah→Kh и Kh→Ks',
       and {(f['from'], f['to']) for f in fixes} == {('Ah', 'Kh'), ('Kh', 'Ks')},
       (warns, res[0]['top'][:3], fixes))
 
-# 3f. дубль с картой, выложенной другим игроком (taken) → пары нет, первое чтение
+# 3f. дубль с картой, выложенной другим игроком (taken): голоса Ah и Ad, Ad занят →
+# берём свободный вариант того же ранга (Ah), без предупреждения
 srv._ask_one_card = lambda *a: 'Ad'
 second3 = list(NAMES)
 second3[0] = 'Ad'
 srv._verify_read = lambda im, p, timeout=240: (list(second3), 0.0)
 res, cost, warns, fixes = srv._verify_suits(im, [player()], result0(), 1, ['Ad'])
-check('3f дубль с taken → первое чтение, предупреждение',
-      any('масть не подтверждена: Ah/Ad' in w for w in warns)
-      and res[0]['top'][0] == 'Ah' and not fixes,
+check('3f дубль с taken → свободный вариант того же ранга (Ah)',
+      not warns and res[0]['top'][0] == 'Ah' and not fixes,
       (warns, res[0]['top'][:2], fixes))
 
 # 3g. JSONError несёт сырой ответ модели (для лога, не для UI)
@@ -185,6 +185,33 @@ check('3c второе чтение не удалось → предупрежд
 
 srv._verify_read = saved_vr
 srv._card_is_red, srv._ask_one_card = saved_red, saved_ask
+# ── 4. _ask_one_card: чёрная масть — второй кроп-переспрос сильной моделью ────
+saved_askf = srv.ask
+
+
+def mk_ask(answers):
+    seq = list(answers)
+    seen = []
+
+    def f(*a, **k):
+        seen.append(k.get('model'))
+        return (seq.pop(0), 0.0)
+    return f, seen
+
+
+srv.ask, seen = mk_ask(['{"c":"Js"}', '{"c":"Js"}', '{"c":"Js"}'])
+r = srv._ask_one_card(im, ('Js', 100.0, 100.0), 40.0)
+check('4a чёрная масть: три запроса (база → Pro → Pro крупнее), ответ Js',
+      r == 'Js' and len(seen) == 3 and seen[1] == srv.MODEL_PRO and seen[2] == srv.MODEL_PRO,
+      (r, seen))
+
+srv.ask, seen = mk_ask(['{"c":"Js"}', '{"c":"Jc"}', '{"c":"Qc"}'])
+r = srv._ask_one_card(im, ('Js', 100.0, 100.0), 40.0)
+check('4b чёрная масть: переспросы разошлись и по рангу → None (карта спорная)',
+      r is None, (r, seen))
+
+srv.ask = saved_askf
+
 
 print('── ИТОГО: %d провалов' % FAIL)
 sys.exit(1 if FAIL else 0)

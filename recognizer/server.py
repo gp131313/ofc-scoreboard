@@ -1033,12 +1033,19 @@ def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55, timeout=
 
     used = model or MODEL_VERIFY
     one = ask_one(used, tile_px)
-    if used == MODEL_PRO:
-        return one
-    if one is None:
-        return ask_one(MODEL_PRO, max(tile_px, 520))
-    if one[1] in 'sc':
-        return ask_one(MODEL_PRO, max(tile_px, 520)) or one
+    if used != MODEL_PRO:
+        if one is None:
+            one = ask_one(MODEL_PRO, max(tile_px, 520))
+        elif one[1] in 'sc':
+            one = ask_one(MODEL_PRO, max(tile_px, 520)) or one
+    # Чёрные масти (♠/♣): цвет не различает, а в углу фигурных значок мелкий — чаще всего
+    # спорят J/Q/K. Второй кроп-переспрос сильной моделью на кропе крупнее: если ответ
+    # расходится с первым и по рангу — карта остаётся спорной (None).
+    if one and one[1] in 'sc':
+        two = ask_one(MODEL_PRO, max(tile_px, 640))
+        if two is None:
+            return one
+        return two if two[0] == one[0] else None
     return one
 
 
@@ -1053,13 +1060,16 @@ def _ask_with_deadline(im, card_xy, step, deadline=None):
     return _ask_one_card(im, card_xy, step, timeout=min(left, 30))
 
 
-def _reconcile_multi(im, cards, readings, deadline=None):
+def _reconcile_multi(im, cards, readings, deadline=None, taken=None):
     """Сводит несколько чтений мастей (cards — базовое, readings — прочие голоса, каждый
     список 13 карт в каноническом порядке, как в cards).
     Голосование: вариант с двумя и более голосами принят сразу; если голоса разошлись
     (1:1 или все разные) — решает цвет пикселей карты, а если и он не различает —
     точечный переспрос. Если уверенный цвет ПРОТИВОРЕЧИТ принятому большинству —
-    переспрос крупным кропом. Возвращает (новый cards, исправления, спорные)."""
+    переспрос крупным кропом. taken — карты, уже выложенные у других игроков (одна
+    колода): выбранный вариант, совпавший с ними, заменяется единственным свободным
+    вариантом того же ранга из голосов (обычно ♠ ↔ ♣ у фигурных). Возвращает
+    (новый cards, исправления, спорные)."""
     W = im.size[0]
     step = _step_px(cards, W) or 40.0
     out, fixes, unsure = [], [], []
@@ -1106,6 +1116,16 @@ def _reconcile_multi(im, cards, readings, deadline=None):
                 else:
                     pick = card            # не смогли решить — оставляем базовое чтение
                     unsure.append('/'.join(order))
+        # Карта уже выложена у другого игрока (одна колода — 52): это признак ошибки
+        # чтения. Если среди вариантов голосов есть та же карта другой масти и она
+        # свободна — берём её: чаще всего спорят ♠ ↔ ♣ у фигурных (цвет не различает).
+        if taken and pick and pick in taken:
+            alts = [v for v in order if v != pick and len(v) == 2 and v[0] == pick[0]
+                    and v not in taken]
+            if len(alts) == 1:
+                pick = alts[0]
+                if unsure and unsure[-1] == '/'.join(order):
+                    unsure.pop()           # вопрос решён — карта больше не спорная
         if pick != card:
             fixes.append({'from': card, 'to': pick})
         out.append((pick, x, y))
@@ -1228,7 +1248,7 @@ def _verify_suits(im, pls, result, deck_limit, taken, farm=None, deadline=None):
             readings.append(farm_cards)
         if not readings:
             return i, canon, None, cost, warns, fixes, unsure
-        new_cards, fixes, unsure = _reconcile_multi(im, canon, readings, deadline=deadline)
+        new_cards, fixes, unsure = _reconcile_multi(im, canon, readings, deadline=deadline, taken=taken)
         return i, canon, new_cards, cost, warns, fixes, unsure
 
     jobs = list(enumerate(pls))
@@ -1334,7 +1354,7 @@ def _consensus_round(im, taken=None, temperature=0, budget=None, models=None):
                     who.append(MODEL_TITLES.get(m, m))
                 except Exception:
                     pass
-        new_cards, fx, unsure = _reconcile_multi(im, canon, extra, deadline=deadline)
+        new_cards, fx, unsure = _reconcile_multi(im, canon, extra, deadline=deadline, taken=taken)
         per[i] = (canon, new_cards, unsure)
         # разногласие голосов: позиции, где варианты чтений разошлись (до свода)
         disagree = sum(1 for j in range(len(canon))

@@ -108,6 +108,20 @@ check('1f 2:1 цвет против большинства, переспрос �
 
 srv._card_is_red, srv._ask_one_card, srv._step_px = saved
 
+# 1x: выбранный вариант уже выложен у другого игрока (taken) → берём свободный того же ранга
+srv._card_is_red = lambda *a: None
+srv._ask_one_card = fake_ask
+out, fixes, unsure = srv._reconcile_multi(im, [('Jl',) + CARDS[0][1:]] + CARDS[1:],
+                                          [['Jc'] + NAMES[1:]], taken=['Jl'])
+check('1x taken: выбранная карта занята → свободная того же ранга (Jc)',
+      out[0][0] == 'Jc' and fixes == [{'from': 'Jl', 'to': 'Jc'}] and not unsure,
+      (out[:1], fixes, unsure))
+
+# 1y: nobody: замена не нужна, если взятая карта единственно доступный вариант
+out, fixes, unsure = srv._reconcile_multi(im, CARDS, [list(NAMES)], taken=[NAMES[0]])
+check('1y taken: единогласно выбранная взятая карта — не трогаем',
+      out[0][0] == NAMES[0] and not fixes, (out[:1], fixes, unsure))
+
 # ── 2. _consensus_round: три модели голосуют по фото ───────────────────────────
 def pl(pos, cards):
     return {'position': pos,
