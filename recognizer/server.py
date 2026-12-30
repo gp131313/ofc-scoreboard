@@ -242,7 +242,7 @@ def _recognize_again_job_run(job, slot, taken2, dev, who):
 # вручную) — зафиксируй фото, проведи исследование и дай рекомендацию». Сервер сохраняет
 # фото распознавания с предупреждениями/эскалацией/ошибкой в PROBLEM_DIR (+ .json с
 # метаданными); чистое распознавание не сохраняется. Разбор — scripts/exp_report.py.
-PROBLEM_DIR = os.environ.get('OFC_PROBLEM_DIR') or os.path.expanduser('~/.hermes/state/ofc-problems')
+PROBLEM_DIR = os.environ.get('OFC_PROBLEM_DIR') or os.path.join(STATE_DIR, 'ofc-problems')
 PROBLEM_MAX = 200
 
 
