@@ -143,9 +143,9 @@ button{font-family:inherit;}
 .photo-stage.shoot .photo-manual{display:none;}
 .photo-stage:not(.shoot) #stage-cancel{display:none;}
 /* камера прямо на главном экране: под прозрачной кнопкой видно живой кадр */
-.photo-cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none;
-  z-index:0; pointer-events:none; border-radius:inherit;}
-.photo-stage.live .photo-cam{display:block;}
+.photo-cam{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block;
+  opacity:0; z-index:0; pointer-events:none; border-radius:inherit;}
+.photo-stage.live .photo-cam{opacity:1;}
 .photo-stage.live .photo-main{background:transparent; border-color:rgba(255,255,255,.32);}
 .photo-stage.live .photo-main > *:not(.photo-cam){position:relative; z-index:1; opacity:.6; transition:opacity .2s;}
 .photo-stage.live .photo-main:active{background:rgba(0,0,0,.22);}
@@ -778,7 +778,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v133';
+const APP_VERSION = 'ofc-v134';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3697,7 +3697,7 @@ function shrinkPhoto(file, maxSide, q){
       const cv = document.createElement('canvas');
       cv.width = w; cv.height = h;
       cv.getContext('2d').drawImage(img, 0, 0, w, h);
-      cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', q);
+      canvasToJpeg(cv, q).then(resolve, reject);
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('не удалось открыть фото')); };
     img.src = url;
@@ -4126,6 +4126,22 @@ var autocamPending = false;
 function camAvailable(){
   return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 }
+/* canvas → JPEG-blob. Firefox на Android иногда отдаёт из toBlob null — тогда через dataURL. */
+function canvasToJpeg(cv, q){
+  return new Promise((resolve, reject) => {
+    cv.toBlob(b => {
+      if (b){ resolve(b); return; }
+      let url = '';
+      try{ url = cv.toDataURL('image/jpeg', q); }catch(e){}
+      const m = /^data:image\/jpeg;base64,(.+)$/.exec(url || '');
+      if (!m){ reject(new Error('браузер не отдал кадр камеры')); return; }
+      const bin = atob(m[1]);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      resolve(new Blob([arr], { type: 'image/jpeg' }));
+    }, 'image/jpeg', q);
+  });
+}
 function grabFrame(v){
   return new Promise((resolve, reject) => {
     const vw = v.videoWidth, vh = v.videoHeight;
@@ -4135,7 +4151,7 @@ function grabFrame(v){
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     cv.getContext('2d').drawImage(v, 0, 0, w, h);
-    cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось снять кадр')), 'image/jpeg', 0.85);
+    canvasToJpeg(cv, 0.85).then(resolve, reject);
   });
 }
 
@@ -4247,12 +4263,23 @@ async function captureBest(v, stream){
   await camSettle(v, 900);
   tm.settle = Date.now() - tS0;
   const tSh0 = Date.now();
+  // камера (особенно Firefox на Android) может отдать поток раньше первого кадра —
+  // пока videoWidth = 0, снять нечего: ждём до 2 с и пробуем запустить воспроизведение
+  if (!v.videoWidth){
+    try{ const pp = v.play(); if (pp && pp.catch) pp.catch(() => {}); }catch(e){}
+    const tW0 = Date.now();
+    while (!v.videoWidth && Date.now() - tW0 < 2000){
+      await new Promise(r => setTimeout(r, 120));
+    }
+  }
   let img = null;
   const b = await grabStill(v, track);
   if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
   if (!img){ try{ img = await loadImgBlob(await grabFrame(v)); }catch(e){ img = null; } }
   const sw = img ? img.naturalWidth : v.videoWidth, sh = img ? img.naturalHeight : v.videoHeight;
-  if (!sw || !sh) throw new Error('не удалось снять кадр');
+  if (!sw || !sh) throw new Error(v.videoWidth
+    ? 'браузер не отдал снимок камеры'
+    : 'камера ещё не передаёт картинку — подождите секунду и нажмите ещё раз');
   const k = Math.min(1, 1600 / Math.max(sw, sh));
   const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
   const cv = document.createElement('canvas');
@@ -4265,9 +4292,7 @@ async function captureBest(v, stream){
   mctx.drawImage(cv, 0, 0, mw, mh);
   const m = lumStats(mctx, mw, mh);
   tm.shots = Date.now() - tSh0;
-  const enc = cv => new Promise((resolve, reject) => {
-    cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', 0.85);
-  });
+  const enc = cv => canvasToJpeg(cv, 0.85);
   const tE0 = Date.now();
   const bestBlob = await enc(cv);
   tm.enc = Date.now() - tE0;
@@ -4360,15 +4385,22 @@ async function stageCamStart(){
     }
   }catch(e){}
   try{
-    if (!(v.readyState >= 2 && v.videoWidth)){
-      await new Promise((res, rej) => {
-        const t = setTimeout(() => rej(new Error('камера не ответила')), 8000);
-        v.onloadedmetadata = () => { clearTimeout(t); res(); };
-      });
+    const pp = v.play();
+    if (pp && pp.catch) pp.catch(() => {});
+  }catch(e){}
+  // Ждём первый кадр (метаданные + размер): пока videoWidth = 0, снять нечего.
+  // Раньше ждали только onloadedmetadata — в Firefox на Android поток может ожить позже
+  // (или не ожить вовсе, если элемент video скрыт), и съёмка падала «не удалось снять кадр».
+  {
+    const tW0 = Date.now();
+    while (stageStream === s && !(v.readyState >= 2 && v.videoWidth) && Date.now() - tW0 < 8000){
+      await new Promise(r => setTimeout(r, 100));
     }
-  }catch(e){
-    stageCamStop();
-    return;
+    if (stageStream !== s || !v.videoWidth){
+      stageCamStop();
+      toast('Камера не отдала кадр — попробуйте ещё раз или введите карты вручную');
+      return;
+    }
   }
   if (stageStream !== s || !$('photo-stage') || !$('photo-stage').classList.contains('big')){ stageCamStop(); return; }
   st2.classList.add('live');
