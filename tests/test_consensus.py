@@ -155,25 +155,25 @@ def run_round(answers_map, error_model=None):
 haiku_bad = list(NAMES)
 haiku_bad[0] = 'Kh'                # haiku ошиблась мастью (Ah → Kh)
 (res, cost, warns, fixes, info), called = run_round({srv.MODEL: NAMES,
-                                                     srv.MODEL_ALT: haiku_bad,
+                                                     srv.MODEL_VERIFY: haiku_bad,
                                                      srv.MODEL_QWEN: NAMES})
 check('2a три модели вызваны (все три семейства)',
       set(called) == set(srv.CONSENSUS_MODELS), called)
 check('2b 2 из 3 исправили масть haiku', res[0]['top'][0] == 'Ah' and not warns
       and not fixes, (res[0]['top'][:2], warns, fixes))
 check('2c цена — сумма трёх (0.3), модели в info',
-      abs(cost - 0.3) < 1e-9 and info['models'] == ['Gemini 3.1 Flash Lite', 'Claude Haiku 5.5',
+      abs(cost - 0.3) < 1e-9 and info['models'] == ['Gemini 3.1 Flash Lite', 'Gemini Flash latest',
                                                      'Qwen 3.8 Flash'], (cost, info))
 check('2d в info голоса: позиция bottom, один разногласный голос, без unsure',
       info['votes']['bottom']['disagree'] == 1 and not info['unsure']
-      and info['votes']['bottom']['who'] == ['Gemini 3.1 Flash Lite', 'Claude Haiku 5.5',
+      and info['votes']['bottom']['who'] == ['Gemini 3.1 Flash Lite', 'Gemini Flash latest',
                                              'Qwen 3.8 Flash'], info['votes'])
 
 # 2e: одна модель упала — работают две, ошибка в failed
 worse = list(NAMES)
 worse[0] = 'As'                    # haiku: чужая масть; qwen упал
 (res, cost, warns, fixes, info), called = run_round({srv.MODEL: NAMES,
-                                                     srv.MODEL_ALT: worse,
+                                                     srv.MODEL_VERIFY: worse,
                                                      srv.MODEL_QWEN: NAMES},
                                                     error_model=srv.MODEL_QWEN)
 check('2e упавшая модель в failed, голосуют две', info['failed']
@@ -185,7 +185,7 @@ check('2f2 неуверенные масти попадают в info.unsure_cou
       info.get('unsure_count', 0) >= 1, info)
 
 # 2g: все модели упали — пустой result, предупреждение
-(res, cost, warns, fixes, info), called = run_round({srv.MODEL: NAMES, srv.MODEL_ALT: NAMES,
+(res, cost, warns, fixes, info), called = run_round({srv.MODEL: NAMES, srv.MODEL_VERIFY: NAMES,
                                                      srv.MODEL_QWEN: NAMES},
                                                     error_model=srv.MODEL)
 srv._whole_players = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('down'))

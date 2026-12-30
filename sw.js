@@ -1,4 +1,4 @@
-const CACHE = 'ofc-v135';
+const CACHE = 'ofc-v136';
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['./', './manifest.webmanifest'])).then(() => self.skipWaiting()));
 });

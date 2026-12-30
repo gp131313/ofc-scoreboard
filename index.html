@@ -733,7 +733,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
         <li><b>Gemini 3.1 Flash Lite</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini Flash latest). ~2–10 с, ~0.1–0.5 ₽.</li>
-        <li><b>Консилиум трёх моделей</b> — Gemini 3.1 Flash Lite, Claude Haiku 5.5 и Qwen 3.8 Flash (три разных семейства) перечитывают тот же снимок и голосуют. ~20–40 с, ~0.8–1.2 ₽.</li>
+        <li><b>Консилиум трёх моделей</b> — Gemini 3.1 Flash Lite, Gemini Flash latest и Qwen 3.8 Flash перечитывают тот же снимок и голосуют. ~10–30 с, ~0.5–0.8 ₽.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
         <li><b>Gemini 3.1 Pro (кропы), повтор</b> — то же чтение ещё раз с другой настройкой, для трудных фото.</li>
       </ol>
@@ -779,7 +779,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v135';
+const APP_VERSION = 'ofc-v136';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4701,7 +4701,7 @@ function switchView(v){
   $('view-stats').classList.toggle('hidden', v !== 'stats');
   $('view-rules').classList.toggle('hidden', v !== 'rules');
   $('view-about').classList.toggle('hidden', v !== 'about');
-  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Gemini 3.1 Flash Lite → консилиум (Gemini + Haiku + Qwen) → Gemini 3.1 Pro';
+  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Gemini 3.1 Flash Lite → консилиум (Flash Lite + Flash latest + Qwen) → Gemini 3.1 Pro';
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();

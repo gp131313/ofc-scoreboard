@@ -72,7 +72,7 @@ check('S7 лестница в ответе: 4 ступени, первая — �
       len(st['ladder_alt']) == 4 and st['ladder_alt'][0]['model'] == FM
       and st['ladder_alt'][1]['model'] == srv.CONSENSUS_TITLE
       and st['first_model_now'] == FM and st['verify_now'] == srv.MODEL_TITLES.get(srv.MODEL_VERIFY)
-      and st.get('consensus_models') == ['Gemini 3.1 Flash Lite', 'Claude Haiku 5.5', 'Qwen 3.8 Flash'],
+      and st.get('consensus_models') == ['Gemini 3.1 Flash Lite', 'Gemini Flash latest', 'Qwen 3.8 Flash'],
       (st.get('ladder_alt'), st.get('consensus_models')))
 check('S8 средняя цена и время считаются', st['today']['avg_cost'] == 0.53 and st['today']['avg_seconds'] == 14.4,
       st['today'])

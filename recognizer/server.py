@@ -36,11 +36,11 @@ ENV_PATH = os.environ.get('OFC_ENV_FILE') or os.path.expanduser('~/.hermes/.env'
 KEY_NAME = os.environ.get('OFC_KEY_NAME') or 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
 MODEL = 'google/gemini-3.1-flash-lite'            # первая: Flash Lite — 2-3 с, 0.05-0.10 ₽; замер 30.12 на 3 живых фото: 13/13 на всех
-MODEL_ALT = 'anthropic/claude-haiku-5.5'          # ступень «другая семья»: дешёвая (~0.04 ₽/фото), ~2-8 с (мышление выключено)
+MODEL_ALT = 'anthropic/claude-haiku-5.5'          # Haiku: в консилиуме больше не участвует (таймауты 18-60 с), оставлен для стенда/экспериментов
 MODEL_VERIFY = '~google/gemini-flash-latest'      # проверка мастей: второе чтение всего фото (сильнее, но бывают 60-с таймауты)
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: кропы на каждого (медленно, дорого)
 MODEL_QWEN = 'qwen/qwen3.8-flash'                  # третья семья в консилиуме: замер 29.12 на synth_o1 — 13/13, 16.6 с, 0.10 ₽
-CONSENSUS_MODELS = (MODEL, MODEL_ALT, MODEL_QWEN)  # три голоса разных семейств — основа консилиума
+CONSENSUS_MODELS = (MODEL, MODEL_VERIFY, MODEL_QWEN)  # консилиум: Flash Lite + Flash latest + Qwen. Haiku (MODEL_ALT) убран 30.12: таймауты 18-60 с
 # Локальный голос с фермы (GPU0, Gemma 4 26B-A4B с mmproj): бесплатный третий голос на
 # первой ступени — читает то же фото параллельно с облачной моделью (замер 29.12.2026:
 # 5-8 с, 0 ₽, 13/13 на 4 из 7 вариантов synth_o1, ошибки только s<->c — цвет не различает,
@@ -53,7 +53,7 @@ FARM_TITLE = 'Ферма Gemma 4 26B'
 MODEL_TITLES = {MODEL: 'Gemini 3.1 Flash Lite', MODEL_ALT: 'Claude Haiku 5.5',
                 MODEL_VERIFY: 'Gemini Flash latest',
                 MODEL_PRO: 'Gemini 3.1 Pro (кропы)', MODEL_QWEN: 'Qwen 3.8 Flash',
-                'consensus': 'консилиум: Gemini + Haiku + Qwen'}
+                'consensus': 'консилиум: Flash Lite + Flash latest + Qwen'}
 CONSENSUS_TITLE = MODEL_TITLES['consensus']
 # Сколько максимум может длиться одна ступень-консилиум (три голоса + кроп-переспросы).
 # Без этого шаг тянулся 177 с (одна модель отвечала почти три минуты), дедлайн
