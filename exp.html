@@ -12,7 +12,9 @@
   .wrap{max-width:860px;margin:0 auto;padding:10px 12px 40px}
   header{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:6px 0 10px}
   h1{font-size:17px;margin:0;font-weight:800}
-  #v{width:100%;max-height:52vh;background:#000;border:2px solid rgba(255,255,255,.2);border-radius:16px;display:block;object-fit:contain}
+  .camwrap{position:relative;width:100%;height:min(70vh,640px);background:#05080d;border:2px solid rgba(255,255,255,.2);border-radius:16px;overflow:hidden}
+  #v{width:100%;height:100%;display:block;object-fit:cover;background:#000}
+  .camhint{position:absolute;left:0;right:0;bottom:0;padding:6px 10px;font-size:12px;color:#cfe0f5;background:linear-gradient(0deg,rgba(5,8,13,.85),transparent)}
   .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
   button,.fbtn{flex:1 1 150px;padding:13px 14px;border-radius:12px;border:0;font-size:15px;font-weight:800;cursor:pointer;
     background:linear-gradient(90deg,#4dabf7,#63e6be);color:#06121c;text-align:center}
@@ -41,7 +43,10 @@
     <a href="/">← приложение</a>
   </header>
 
-  <video id="v" autoplay playsinline muted></video>
+  <div class="camwrap">
+    <video id="v" autoplay playsinline muted></video>
+    <div class="camhint">наведи на весь расклад; в снимок идёт полный кадр камеры (превью обрезано по краям)</div>
+  </div>
   <div class="row">
     <button id="shot" disabled>Снять и прогнать</button>
     <label class="fbtn">Из файла<input id="f" type="file" accept="image/*" hidden></label>
