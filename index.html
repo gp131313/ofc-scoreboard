@@ -724,11 +724,11 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
         <li>Свет рассеянный, без блика на картах: блик съедает и ранг, и масть.</li>
         <li>Карты в один слой, без веера и нахлёстов; ряд ровный.</li>
         <li>Расклад занимает почти весь кадр: рамка — от края до края, лишний стол не нужен.</li>
-        <li>Снимают свой расклад; камера сама делает серию из 2 кадров и берёт самый резкий.</li>
+        <li>Снимают свой расклад; камера делает один снимок (второй кадр для эскалации больше не снимается — так быстрее).</li>
       </ul>
 
-      <h3>Серия из двух кадров</h3>
-      <p>При съёмке телефон делает 2 кадра с паузой 50 мс и выбирает лучший по резкости и пересвету. Второй кадр тоже отправляется на сервер заранее, параллельно — он читается, только если первый проход не дал чистого расклада: другой момент съёмки, другой смаз.</p>
+      <h3>Один кадр при съёмке</h3>
+      <p>Телефон делает один снимок (нативный кадр сенсора, сжатие до 1600 px) — так пользователь ждёт меньше. Если первое чтение не дало чистого расклада, консилиум перечитывает тот же снимок.</p>
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
@@ -778,7 +778,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v132';
+const APP_VERSION = 'ofc-v133';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4230,13 +4230,15 @@ function loadImgBlob(blob){
   });
 }
 
-/* Серия из двух кадров: первый — нативный снимок сенсора (takePhoto), второй — кадр из
-   живого потока (быстро). В модель уходит самый резкий и без блика из них. */
+/* Один кадр (решение владельца 30.12.2026: «пользователь не хочет ждать»): нативный снимок
+   сенсора (takePhoto) или кадр из потока, если takePhoto недоступен; сжатие до 1600 px q0.85.
+   Серия из двух кадров и выбор по резкости убраны — съёмка быстрее на ~0.5 с, второго кадра
+   для эскалации нет (консилиум перечитывает тот же снимок). */
 async function captureBest(v, stream){
   const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
   const tm = { warm: 0, settle: 0, shots: 0, enc: 0 };
   const tStart = Date.now();
-  // ждём, пока камера сойдётся (экспозиция/фокус), иначе первый снимок серии мылит
+  // ждём, пока камера сойдётся (экспозиция/фокус), иначе первый снимок мылит
   if (stageCamWarmUntil && Date.now() < stageCamWarmUntil){
     await new Promise(r => setTimeout(r, stageCamWarmUntil - Date.now()));
   }
@@ -4245,50 +4247,33 @@ async function captureBest(v, stream){
   await camSettle(v, 900);
   tm.settle = Date.now() - tS0;
   const tSh0 = Date.now();
-  const shots = [];
+  let img = null;
+  const b = await grabStill(v, track);
+  if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
+  if (!img){ try{ img = await loadImgBlob(await grabFrame(v)); }catch(e){ img = null; } }
+  const sw = img ? img.naturalWidth : v.videoWidth, sh = img ? img.naturalHeight : v.videoHeight;
+  if (!sw || !sh) throw new Error('не удалось снять кадр');
+  const k = Math.min(1, 1600 / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(img || v, 0, 0, w, h);
   if (!shotMeasureCv) shotMeasureCv = document.createElement('canvas');
-  for (let i = 0; i < 2; i++){
-    if (i) await new Promise(r => setTimeout(r, 50));
-    let img = null;
-    // Кадр 1 — нативный снимок сенсора (takePhoto, ~1 с на Android): он и уходит в модель.
-    // Кадр 2 (запасной, для эскалации) — быстрый снимок из живого потока (~50 мс):
-    // второй takePhoto стоил ещё ~1 с, а alt читается редко.
-    const b = (i === 0) ? await grabStill(v, track) : null;
-    if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
-    if (!img){ try{ img = await loadImgBlob(await grabFrame(v)); }catch(e){ img = null; } }
-    const sw = img ? img.naturalWidth : v.videoWidth, sh = img ? img.naturalHeight : v.videoHeight;
-    if (!sw || !sh) continue;
-    const k = Math.min(1, 1600 / Math.max(sw, sh));
-    const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
-    const cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    cv.getContext('2d').drawImage(img || v, 0, 0, w, h);
-    // метрики — на уменьшенной копии: вдвое дешевле по пикселям, для резкости достаточно
-    const mw = Math.max(1, Math.min(640, w)), mh = Math.max(1, Math.round(h * mw / w));
-    shotMeasureCv.width = mw; shotMeasureCv.height = mh;
-    const mctx = shotMeasureCv.getContext('2d', { willReadFrequently: true });
-    mctx.drawImage(cv, 0, 0, mw, mh);
-    const m = lumStats(mctx, mw, mh);
-    shots.push({ cv: cv, score: m.score, edge: m.edge, over: m.over });
-  }
-  if (!shots.length) throw new Error('не удалось снять кадр');
-  shots.sort((a, b) => b.score - a.score);
-  const best = shots[0];
+  const mw = Math.max(1, Math.min(640, w)), mh = Math.max(1, Math.round(h * mw / w));
+  shotMeasureCv.width = mw; shotMeasureCv.height = mh;
+  const mctx = shotMeasureCv.getContext('2d', { willReadFrequently: true });
+  mctx.drawImage(cv, 0, 0, mw, mh);
+  const m = lumStats(mctx, mw, mh);
   tm.shots = Date.now() - tSh0;
-  window.__lastShot = { n: shots.length, edge: +best.edge.toFixed(2), over: +best.over.toFixed(3) };
   const enc = cv => new Promise((resolve, reject) => {
     cv.toBlob(b => b ? resolve(b) : reject(new Error('не удалось сжать фото')), 'image/jpeg', 0.85);
   });
   const tE0 = Date.now();
-  const bestBlob = await enc(best.cv);
-  // второй кадр серии — на случай эскалации (дубли/неполный расклад): модель прочитает
-  // другой момент, а не тот же снимок; кодируем только если он есть
-  let altBlob = null;
-  if (shots.length > 1){ try { altBlob = await enc(shots[1].cv); } catch (e) { altBlob = null; } }
+  const bestBlob = await enc(cv);
   tm.enc = Date.now() - tE0;
   tm.total = Date.now() - tStart;
-  window.__lastShot = Object.assign(window.__lastShot || {}, tm);
-  return { best: bestBlob, alt: altBlob, timings: tm };
+  window.__lastShot = Object.assign({ n: 1, edge: +m.edge.toFixed(2), over: +m.over.toFixed(3) }, tm);
+  return { best: bestBlob, alt: null, timings: tm };
 }
 
 /* Автосканирования кадра больше нет (26.12.2026): камера только показывает поток,
