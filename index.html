@@ -775,7 +775,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v129';
+const APP_VERSION = 'ofc-v130';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2037,14 +2037,14 @@ async function reescalate(opts){
     if (!el) return;
     const nowSec = (Date.now() - t0) / 1000;
     const sec = Math.max(Number(p && p.seconds) || 0, Math.round(nowSec));
-    const tr = Number(p && p.try) || 0, mx = (p && p.max) || 4;
+    const tr = Number(p && p.try) || 0;
     const est = Number(p && p.step_est) || 9;
     const stepSec = Math.max(Number(p && p.step_seconds) || 0,
       (Number(p && p.step_seconds) || 0) + Math.max(0, nowSec - (Number(p && p.seconds) || 0)));
     const w = Math.round(Math.min(1, stepSec / est) * 100);
     el.innerHTML = '<div class="recog-now"><span class="badge warn">эскалация</span> ' +
         (opts.place ? escapeHtml(opts.place) + ' — ' : '') +
-        (tr < 1 ? 'перечитываю фото…' : 'шаг ' + tr + ' из ' + mx +
+        (tr < 1 ? 'перечитываю фото…' : 'шаг ' + tr +
           (p.stage ? ' — ' + escapeHtml(p.stage) : '') +
           (p.model ? ' · <b>' + escapeHtml(p.model) + '</b>' : '')) + '</div>' +
       '<div class="recog-sub">всего ' + sec + ' с' +
@@ -3964,7 +3964,6 @@ function renderRecogProgress(p, t0){
         pct = $('recog-pct');
   if (!bar || !fill) return;
   const tr = Number(p && p.try) || 0;
-  const mx = Number(p && p.max) || 5;
   const est = Number(p && p.step_est) || 9;
   // Сервер шлёт снимок счётчиков только в начале и конце ступени (p.seconds —
   // всего с начала, p.step_seconds — в текущей ступени). Раньше на втором шаге
@@ -3990,7 +3989,7 @@ function renderRecogProgress(p, t0){
     msg.innerHTML = tr < 1
       ? 'Подготовка: фото уходит на сервер распознавания…'
       : (tr > 1 ? '<span class="badge warn">эскалация</span> ' : '') +
-        'Шаг ' + tr + ' из ' + mx + (stage ? ' — ' + escapeHtml(stage) : '') +
+        'Шаг ' + tr + (stage ? ' — ' + escapeHtml(stage) : '') +
         (model ? ' · <b>' + escapeHtml(model) + '</b>' : '');
   }
   // Переход на следующую ступень должен быть заметным: заголовок окна, тост и вспышка
@@ -4000,11 +3999,9 @@ function renderRecogProgress(p, t0){
   if (boxEl && tr !== prevTr){
     boxEl.dataset.recogTry = String(tr);
     const h2 = boxEl.querySelector('h2');
-    if (h2) h2.textContent = tr > 1
-      ? 'Распознаю — эскалация, шаг ' + tr + ' из ' + mx
-      : 'Распознаю расклады…';
+    if (h2) h2.textContent = tr > 1 ? 'Распознаю — эскалация, шаг ' + tr : 'Распознаю расклады…';
     if (tr > 1){
-      toast('<b>Эскалация</b>: шаг ' + tr + ' из ' + mx +
+      toast('<b>Эскалация</b>: шаг ' + tr +
         (stage ? ' — ' + escapeHtml(stage) : '') + (model ? ' · ' + escapeHtml(model) : ''));
       if (msg){ msg.classList.remove('flash'); void msg.offsetWidth; msg.classList.add('flash'); }
     }
