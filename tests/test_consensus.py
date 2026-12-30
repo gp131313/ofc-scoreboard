@@ -148,11 +148,11 @@ check('2a три модели вызваны (все три семейства)'
 check('2b 2 из 3 исправили масть haiku', res[0]['top'][0] == 'Ah' and not warns
       and not fixes, (res[0]['top'][:2], warns, fixes))
 check('2c цена — сумма трёх (0.3), модели в info',
-      abs(cost - 0.3) < 1e-9 and info['models'] == ['Gemini Flash latest', 'Claude Haiku 5.5',
+      abs(cost - 0.3) < 1e-9 and info['models'] == ['Gemini 3.1 Flash Lite', 'Claude Haiku 5.5',
                                                      'Qwen 3.8 Flash'], (cost, info))
 check('2d в info голоса: позиция bottom, один разногласный голос, без unsure',
       info['votes']['bottom']['disagree'] == 1 and not info['unsure']
-      and info['votes']['bottom']['who'] == ['Gemini Flash latest', 'Claude Haiku 5.5',
+      and info['votes']['bottom']['who'] == ['Gemini 3.1 Flash Lite', 'Claude Haiku 5.5',
                                              'Qwen 3.8 Flash'], info['votes'])
 
 # 2e: одна модель упала — работают две, ошибка в failed

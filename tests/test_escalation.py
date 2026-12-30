@@ -104,7 +104,7 @@ res, prog, calls = run([[ph(0)]], [good], ([], 0.0, []))
 check('T1 чистая первая ступень: tries=1, escalated=False, path whole',
       res.get('tries') == 1 and res.get('escalated') is False and res.get('path') == 'whole', res)
 check('T1b одна ступень, прогресс: 1 стадия', len(calls) == 1 and len(prog) >= 1, (calls, prog))
-check('T1c в ответе след лестницы: first_model/model/models/attempts = Gemini Flash latest',
+check('T1c в ответе след лестницы: first_model/model/models/attempts = первая модель',
       res.get('first_model') == srv.MODEL_TITLES.get(srv.MODEL)
       and res.get('model') == srv.MODEL_TITLES.get(srv.MODEL)
       and res.get('models') == [srv.MODEL_TITLES.get(srv.MODEL)]

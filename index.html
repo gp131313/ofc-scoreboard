@@ -732,8 +732,8 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
       <h3>Цепочка моделей (лестница)</h3>
       <ol>
-        <li><b>Gemini Flash latest</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini 3.1 Flash Lite). ~8–15 с, ~0.2–0.5 ₽.</li>
-        <li><b>Консилиум трёх моделей</b> — Gemini Flash latest, Claude Haiku 5.5 и Qwen 3.8 Flash (три разных семейства) голосуют по второму кадру серии, если он есть, иначе перечитывают тот же кадр. ~20–40 с, ~0.8–1.2 ₽.</li>
+        <li><b>Gemini 3.1 Flash Lite</b> — одна модель читает всё фото, масти дополнительно сверяет второе чтение (Gemini Flash latest). ~2–10 с, ~0.1–0.5 ₽.</li>
+        <li><b>Консилиум трёх моделей</b> — Gemini 3.1 Flash Lite, Claude Haiku 5.5 и Qwen 3.8 Flash (три разных семейства) голосуют по второму кадру серии, если он есть, иначе перечитывают тот же кадр. ~20–40 с, ~0.8–1.2 ₽.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — поиск каждого расклада и увеличенные кропы по картам: медленно (~20–30 с) и дорого.</li>
         <li><b>Gemini 3.1 Pro (кропы)</b> — то же по второму кадру серии.</li>
       </ol>
@@ -778,7 +778,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v131';
+const APP_VERSION = 'ofc-v132';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4683,7 +4683,7 @@ function switchView(v){
   $('view-stats').classList.toggle('hidden', v !== 'stats');
   $('view-rules').classList.toggle('hidden', v !== 'rules');
   $('view-about').classList.toggle('hidden', v !== 'about');
-  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Gemini Flash latest → консилиум (Gemini + Haiku + Qwen) → Gemini 3.1 Pro';
+  if (v === 'about') $('about-ver').textContent = APP_VERSION + ' · распознавание: Gemini 3.1 Flash Lite → консилиум (Gemini + Haiku + Qwen) → Gemini 3.1 Pro';
   if (v === 'series') renderSeries();
   if (v === 'players') renderPlayers();
   if (v === 'connect') renderConnect();

@@ -25,13 +25,13 @@ now = time.time()
 def ts(ago):
     return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - ago))
 
-FM = 'Gemini Flash latest'
+FM = 'Gemini 3.1 Flash Lite'
 HA = 'Claude Haiku 5.5'
 PRO = 'Gemini 3.1 Pro (кропы)'
 rows = [
     # сегодня: первая — Gemini Flash latest, чисто с первой ступени
     {'event': 'recognize', 'ts': ts(3600), 'tries': 1, 'warnings': [], 'cost': 0.42, 'seconds': 9.5,
-     'first_model': FM, 'model': FM, 'models': [FM], 'verify_model': 'Gemini 3.1 Flash Lite',
+     'first_model': FM, 'model': FM, 'models': [FM], 'verify_model': 'Gemini Flash latest',
      'attempts': [{'no': 1, 'model': FM, 'label': 'быстрый путь', 'mode': 'whole', 'result': 'ok', 'seconds': 9.5}]},
     {'event': 'recognize', 'ts': ts(3000), 'tries': 1, 'warnings': [], 'cost': 0.38, 'seconds': 8.1,
      'first_model': FM, 'model': FM},
@@ -72,7 +72,7 @@ check('S7 лестница в ответе: 4 ступени, первая — �
       len(st['ladder_alt']) == 4 and st['ladder_alt'][0]['model'] == FM
       and st['ladder_alt'][1]['model'] == srv.CONSENSUS_TITLE
       and st['first_model_now'] == FM and st['verify_now'] == srv.MODEL_TITLES.get(srv.MODEL_VERIFY)
-      and st.get('consensus_models') == ['Gemini Flash latest', 'Claude Haiku 5.5', 'Qwen 3.8 Flash'],
+      and st.get('consensus_models') == ['Gemini 3.1 Flash Lite', 'Claude Haiku 5.5', 'Qwen 3.8 Flash'],
       (st.get('ladder_alt'), st.get('consensus_models')))
 check('S8 средняя цена и время считаются', st['today']['avg_cost'] == 0.53 and st['today']['avg_seconds'] == 14.4,
       st['today'])

@@ -35,9 +35,9 @@ from PIL import Image
 ENV_PATH = os.environ.get('OFC_ENV_FILE') or os.path.expanduser('~/.hermes/.env')
 KEY_NAME = os.environ.get('OFC_KEY_NAME') or 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
-MODEL = '~google/gemini-flash-latest'             # первая: Gemini Flash latest (сейчас 3.8 Flash); статистика серии: haiku ошибается заметно чаще
+MODEL = 'google/gemini-3.1-flash-lite'            # первая: Flash Lite — 2-3 с, 0.05-0.10 ₽; замер 30.12 на 3 живых фото: 13/13 на всех
 MODEL_ALT = 'anthropic/claude-haiku-5.5'          # ступень «другая семья»: дешёвая (~0.04 ₽/фото), ~2-8 с (мышление выключено)
-MODEL_VERIFY = 'google/gemini-3.1-flash-lite'     # проверка мастей: второе чтение всего фото (~2 с, ~0.07 ₽)
+MODEL_VERIFY = '~google/gemini-flash-latest'      # проверка мастей: второе чтение всего фото (сильнее, но бывают 60-с таймауты)
 MODEL_PRO = 'google/gemini-3.1-pro-preview'        # фолбэк: кропы на каждого (медленно, дорого)
 MODEL_QWEN = 'qwen/qwen3.8-flash'                  # третья семья в консилиуме: замер 29.12 на synth_o1 — 13/13, 16.6 с, 0.10 ₽
 CONSENSUS_MODELS = (MODEL, MODEL_ALT, MODEL_QWEN)  # три голоса разных семейств — основа консилиума
@@ -50,8 +50,8 @@ FARM_MODEL = os.environ.get('OFC_FARM_MODEL') or 'gemma-4-26B_q4_0-it'
 FARM_KEY_NAME = os.environ.get('OFC_FARM_KEY_NAME') or 'HERMES_CUSTOM_FARM_API_KEY'
 FARM_TIMEOUT = int(os.environ.get('OFC_FARM_TIMEOUT') or 45)
 FARM_TITLE = 'Ферма Gemma 4 26B'
-MODEL_TITLES = {MODEL: 'Gemini Flash latest', MODEL_ALT: 'Claude Haiku 5.5',
-                MODEL_VERIFY: 'Gemini 3.1 Flash Lite',
+MODEL_TITLES = {MODEL: 'Gemini 3.1 Flash Lite', MODEL_ALT: 'Claude Haiku 5.5',
+                MODEL_VERIFY: 'Gemini Flash latest',
                 MODEL_PRO: 'Gemini 3.1 Pro (кропы)', MODEL_QWEN: 'Qwen 3.8 Flash',
                 'consensus': 'консилиум: Gemini + Haiku + Qwen'}
 CONSENSUS_TITLE = MODEL_TITLES['consensus']
@@ -312,11 +312,11 @@ def _exp_job_run(job, raw):
         except Exception:
             pass
         tests = [
-            ('whole Gemini Flash latest', lambda: _exp_whole(im, MODEL)),
-            ('whole Claude Haiku 5.5', lambda: _exp_whole(im, MODEL_ALT)),
-            ('whole Gemini 3.1 Flash Lite', lambda: _exp_whole(im, MODEL_VERIFY)),
-            ('whole Qwen 3.8 Flash', lambda: _exp_whole(im, MODEL_QWEN)),
-            ('whole Gemini 3.1 Pro', lambda: _exp_whole(im, MODEL_PRO)),
+            ('whole ' + MODEL_TITLES[MODEL], lambda: _exp_whole(im, MODEL)),
+            ('whole ' + MODEL_TITLES[MODEL_ALT], lambda: _exp_whole(im, MODEL_ALT)),
+            ('whole ' + MODEL_TITLES[MODEL_VERIFY], lambda: _exp_whole(im, MODEL_VERIFY)),
+            ('whole ' + MODEL_TITLES[MODEL_QWEN], lambda: _exp_whole(im, MODEL_QWEN)),
+            ('whole ' + MODEL_TITLES[MODEL_PRO], lambda: _exp_whole(im, MODEL_PRO)),
             ('консилиум 3 модели', lambda: _exp_consensus(im)),
             ('консилиум 2 (Flash + Haiku)', lambda: _exp_consensus(im, (MODEL, MODEL_ALT))),
             ('кропы Gemini 3.1 Pro', lambda: _exp_crops(im)),
@@ -1008,8 +1008,8 @@ def _ask_one_card(im, card_xy, step, model=None, tile_px=360, pad=0.55, timeout=
     """Точечный переспрос по одной спорной карте (крупный кроп). Возвращает card | None.
 
     Чёрные масти (s/c) цвет пикселей не различает — для них решает только форма значка,
-    а слабая модель (MODEL_VERIFY) на кропе путает пики и трефы. Поэтому ответ по чёрной
-    масти (и пустой ответ) уточняется сильной моделью (MODEL_PRO) на кропе крупнее.
+    и базовая модель на кропе может путать пики и трефы. Поэтому ответ по чёрной масти
+    (и пустой ответ) уточняется сильной моделью (MODEL_PRO) на кропе крупнее.
     timeout — сколько ждать ответа (переспросы внутри ступени идут с бюджетом ступени)."""
     _, x, y = card_xy
     W, H = im.size
