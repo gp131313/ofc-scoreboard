@@ -788,7 +788,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v125';
+const APP_VERSION = 'ofc-v126';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4253,9 +4253,8 @@ function loadImgBlob(blob){
   });
 }
 
-/* Серия из двух кадров подряд: в модель уходит один — самый резкий и без блика.
-   Промежуточные кадры не кодируются в JPEG (только метрики на уменьшенной копии),
-   поэтому серия стоит ~0.3–0.5 с и ничего не добавляет к запросу к модели. */
+/* Серия из двух кадров: первый — нативный снимок сенсора (takePhoto), второй — кадр из
+   живого потока (быстро). В модель уходит самый резкий и без блика из них. */
 async function captureBest(v, stream){
   const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
   const tm = { warm: 0, settle: 0, shots: 0, enc: 0 };
@@ -4274,8 +4273,12 @@ async function captureBest(v, stream){
   for (let i = 0; i < 2; i++){
     if (i) await new Promise(r => setTimeout(r, 50));
     let img = null;
-    const b = await grabStill(v, track);
+    // Кадр 1 — нативный снимок сенсора (takePhoto, ~1 с на Android): он и уходит в модель.
+    // Кадр 2 (запасной, для эскалации) — быстрый снимок из живого потока (~50 мс):
+    // второй takePhoto стоил ещё ~1 с, а alt читается редко.
+    const b = (i === 0) ? await grabStill(v, track) : null;
     if (b){ try{ img = await loadImgBlob(b); }catch(e){ img = null; } }
+    if (!img){ try{ img = await loadImgBlob(await grabFrame(v)); }catch(e){ img = null; } }
     const sw = img ? img.naturalWidth : v.videoWidth, sh = img ? img.naturalHeight : v.videoHeight;
     if (!sw || !sh) continue;
     const k = Math.min(1, 1600 / Math.max(sw, sh));
