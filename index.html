@@ -788,7 +788,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v127';
+const APP_VERSION = 'ofc-v128';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -4065,6 +4065,7 @@ function renderRecogProgress(p, t0){
 async function waitJob(job, t0, onProgress, timeoutMs){
   const tEnd = Date.now() + (timeoutMs || 420000);
   while (Date.now() < tEnd){
+    if (recogCancelJob === job) throw new Error('__recog_cancelled__');
     let j = null;
     try {
       const r = await fetch('/api/recognize/progress?job=' + encodeURIComponent(job));
@@ -4075,13 +4076,29 @@ async function waitJob(job, t0, onProgress, timeoutMs){
       if (j.result) return j.result;
       if (j.error) throw new Error(j.error);
     }
-    await new Promise(res => setTimeout(res, 1200));
+    // ждём между опросами, но отмену ловим сразу (а не через 1.2 с)
+    for (let k = 0; k < 4; k++){
+      if (recogCancelJob === job) throw new Error('__recog_cancelled__');
+      await new Promise(res => setTimeout(res, 300));
+    }
   }
   throw new Error('распознавание не ответило за ' + Math.round((timeoutMs || 420000) / 60000) + ' мин');
 }
 
 let recogBusy = false;      // идёт распознавание (второе «Снять» ждёт, а не плодит задачи)
+let recogCancelJob = '';    // job, ожидание которого пользователь отменил кнопкой «Отмена»
 let recogStepProb = {}, recogStepTry = 0;   // проблемы пройденных ступеней (подпись в списке шагов)
+/* Отмена ожидания распознавания: пользователь не обязан ждать эскалацию до конца.
+   Прячем окно прогресса, отпускаем recogBusy (в finally runRecognition) — можно
+   сразу переснять стол или вбить карты вручную. Задача на сервере досчитается сама,
+   её результат просто не применяется. */
+function cancelRecognition(){
+  const box = $('modal-box');
+  const job = box ? box.dataset.recogJob : '';
+  if (job) recogCancelJob = job;
+  closeModal();
+  toast('Распознавание отменено — переснимите стол или введите карты вручную.');
+}
 async function runRecognition(photo, altPhoto){
   // Одно распознавание за раз: повторный тап по «Снять», пока идёт эскалация,
   // запускал вторую задачу — окна и полосы перебивали друг друга, а RouterAI
@@ -4094,8 +4111,10 @@ async function runRecognition(photo, altPhoto){
     '<div id="recog-esc" class="recog-sub"></div>' +
     '<div id="recog-cap" class="recog-sub"></div>' +
     '<div class="recog-bar" id="recog-bar"><i id="recog-fill"></i><span class="recog-pct" id="recog-pct">0%</span></div>' +
-    '<ol class="recog-steps" id="recog-steps"></ol>');
+    '<ol class="recog-steps" id="recog-steps"></ol>' +
+    '<div class="row modal-actions" style="margin-top:10px"><button class="btn" id="recog-cancel" onclick="cancelRecognition()">Отмена — пересниму стол</button></div>');
   $('modal-box').dataset.recogTry = '0';
+  $('modal-box').dataset.recogJob = job;
   recogStepProb = {}; recogStepTry = 0;
   if (lastCaptureTimings){
     const t = lastCaptureTimings;
@@ -4138,10 +4157,12 @@ async function runRecognition(photo, altPhoto){
     rcPlayers = null;
     showRecognized(d);
   } catch (err) {
+    if (String(err && err.message) === '__recog_cancelled__') return;   // отменил пользователь — окно уже закрыто
     openModal('<h2>Не получилось распознать</h2><div class="err">' + escapeHtml(err.message || String(err)) +
       '</div><p class="muted">Проверьте, что планшет в домашней сети и сервис распознавания запущен (фото обрабатывается на CT 108).</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn" onclick="closeModal()">Закрыть</button></div>');
   } finally {
+    if (recogCancelJob === job) recogCancelJob = '';
     recogBusy = false;
   }
 }
