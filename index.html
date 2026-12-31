@@ -795,7 +795,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v142';
+const APP_VERSION = 'ofc-v143';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3266,9 +3266,10 @@ function renderStats(){
       Array.from({length: N}, (_, j) => '<th><span class="thl" style="color:' + COLORS[j] + '">' + escapeHtml(nm(j)) + '</span></th>').join('') + '<th><span class="thl">Всего</span></th><th><span class="thl">Доля</span></th></tr></thead><tbody>';
     crows.forEach(r => {
       const [ln, tp] = r.k.split(':');
-      const owners = r.arr.filter(v => v > 0).length;
+      const ownerIdx = r.arr.findIndex(v => v > 0), owners = r.arr.filter(v => v > 0).length;
       const uniq = owners === 1, once = r.sum === 1;
-      const mark = (uniq ? ' <span class="badge uniq">уникальная</span>' : '') +
+      const mark = (uniq ? ' <span class="badge uniq">уникальная</span>' +
+        ' <b style="color:' + COLORS[ownerIdx] + '">' + escapeHtml(nm(ownerIdx)) + '</b>' : '') +
         (once ? ' <span class="badge once">1 раз</span>' : '');
       h += '<tr' + (uniq ? ' class="uniq"' : '') + '><td>' + (LINE_LABEL[ln] || ln) + ' · ' + escapeHtml(tp) + mark + '</td>' +
         r.arr.map(v => '<td class="num">' + v + '</td>').join('') +
