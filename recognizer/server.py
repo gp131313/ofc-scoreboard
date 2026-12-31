@@ -1851,6 +1851,181 @@ def save_shared_state(obj):
 
 
 
+# ───────────────────────── голос Алисы: итоги раунда и серии ─────────────────────────
+# Колонка «Яндекс Станция Миди» в HA (компонент yandex_station): текст произносится
+# вызовом media_player.play_media с media_content_type: text (tts.* в этой сборке — пустышка).
+# Голос включается сам: как только в общем состоянии появляется новая запись в deals
+# (итоги раунда) или в closed (итоги серии) — короткая фраза уходит на колонку.
+# Фраза ≤ 90 знаков: станция молча обрезает хвост длинного текста.
+# Выключить голос: переменная окружения OFC_ALICE=off.
+ALICE_ENTITY = os.environ.get('OFC_ALICE_ENTITY') or 'media_player.yandex_station_r10sd7c00an5vg'
+ALICE_HA_URL = (os.environ.get('OFC_HA_URL') or 'http://192.168.1.246:8123').rstrip('/')
+ALICE_TOKEN_FILE = os.environ.get('OFC_HA_TOKEN_FILE') or os.path.expanduser('~/.hermes/secrets/ha_token')
+ALICE_LOG = os.path.join(STATE_DIR, 'ofc-alice.log')
+ALICE_MAX = int(os.environ.get('OFC_ALICE_MAX') or 90)
+ALICE_OFF = (os.environ.get('OFC_ALICE') or '').strip().lower() in ('off', '0', 'no', 'false')
+ALICE_LOCK = threading.Lock()
+
+
+def _alice_log(event, text, ok, err=''):
+    try:
+        rec = {'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'event': event,
+               'text': text, 'ok': bool(ok)}
+        if err:
+            rec['error'] = err
+        with ALICE_LOCK, open(ALICE_LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    except Exception:
+        pass
+
+
+def alice_say(text):
+    """Произнести текст на колонке Алисы. Возвращает (ok, error)."""
+    text = ' '.join(str(text or '').split())
+    if not text:
+        return False, 'пустой текст'
+    if ALICE_OFF:
+        return False, 'голос выключен (OFC_ALICE)'
+    text = text[:ALICE_MAX]
+    try:
+        with open(ALICE_TOKEN_FILE, encoding='utf-8') as f:
+            tok = f.read().strip()
+    except OSError as e:
+        _alice_log('say', text, False, 'нет токена HA: %s' % e)
+        return False, 'нет токена HA'
+    if not tok:
+        return False, 'пустой токен HA'
+    body = json.dumps({'entity_id': ALICE_ENTITY, 'media_content_id': text,
+                       'media_content_type': 'text'}).encode('utf-8')
+    req = urllib.request.Request(ALICE_HA_URL + '/api/services/media_player/play_media',
+                                 data=body, headers={'Authorization': 'Bearer ' + tok,
+                                                     'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            r.read()
+    except Exception as e:
+        _alice_log('say', text, False, '%s: %s' % (type(e).__name__, e))
+        return False, '%s: %s' % (type(e).__name__, e)
+    _alice_log('say', text, True, '')
+    return True, ''
+
+
+def _alice_ru(n, a, b, c):
+    """Склонение после числа: 1 очко / 2 очка / 5 очков."""
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return a
+    if 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14):
+        return b
+    return c
+
+
+def _alice_pts(n):
+    return '%d %s' % (n, _alice_ru(n, 'очко', 'очка', 'очков'))
+
+
+def _alice_signed(n):
+    if n > 0:
+        return 'плюс %d' % n
+    if n < 0:
+        return 'минус %d' % -n
+    return 'ноль'
+
+
+def _alice_fit(head, items, sep=', '):
+    """Собрать фразу из head и кусков items в пределах ALICE_MAX; что не влезло — «и ещё N»."""
+    parts, length = [], len(head)
+    for k, s in enumerate(items):
+        add = len(s) + (len(sep) if parts else 0)
+        rest_after = len(items) - k - 1
+        reserve = 0 if rest_after == 0 else len(', и ещё %d' % rest_after)
+        if length + add + reserve > ALICE_MAX:
+            break
+        parts.append(s)
+        length += add
+    text = head + sep.join(parts)
+    rest = len(items) - len(parts)
+    if rest > 0 and text:
+        text += ', и ещё %d' % rest
+    return text[:ALICE_MAX]
+
+
+def alice_deal_phrase(names, scores):
+    """Фраза итогов раунда: «Раунд: Сергей плюс 13, Ира плюс 14, Влад минус 1, Мила минус 26»."""
+    names = names or []
+    items = []
+    for i, sc in enumerate(scores or []):
+        if isinstance(sc, bool) or not isinstance(sc, (int, float)):
+            continue
+        sc = int(round(sc))
+        nm = names[i].strip() if i < len(names) and isinstance(names[i], str) and names[i].strip() \
+            else 'Игрок %d' % (i + 1)
+        items.append((sc, nm))
+    if not items:
+        return ''
+    items.sort(key=lambda x: -x[0])
+    return _alice_fit('Раунд. ', ['%s %s' % (nm, _alice_signed(sc)) for sc, nm in items])
+
+
+def alice_series_phrase(rec):
+    """Фраза итогов серии: «Серия закрыта. Победитель Сергей, 82 очка. Ира 74, Влад 51, Мила 12»."""
+    rec = rec if isinstance(rec, dict) else {}
+    names = rec.get('names') or []
+    totals = rec.get('totals') or []
+    items = []
+    for i, t in enumerate(totals):
+        if isinstance(t, bool) or not isinstance(t, (int, float)):
+            continue
+        t = int(round(t))
+        nm = names[i].strip() if i < len(names) and isinstance(names[i], str) and names[i].strip() \
+            else 'Игрок %d' % (i + 1)
+        items.append((t, nm))
+    if not items:
+        return ''
+    items.sort(key=lambda x: -x[0])
+    top = items[0][0]
+    winners = [nm for t, nm in items if t == top]
+    if len(winners) == 1:
+        head = 'Серия закрыта. Победитель %s, %s. ' % (winners[0], _alice_pts(top))
+        rest = items[1:]
+    else:
+        head = 'Серия закрыта. Ничья: %s по %s. ' % (' и '.join(winners), _alice_pts(top))
+        rest = [x for x in items if x[0] != top]
+    if not rest:
+        return head.strip()[:ALICE_MAX]
+    pieces = []
+    for t, nm in rest:
+        pieces.append('%s %s' % (nm, ('минус %d' % -t) if t < 0 else str(t)))
+    return _alice_fit(head, pieces)
+
+
+def alice_after_state_change(old_state, new_state):
+    """Озвучить итоги новой раздачи или закрытой серии по изменению общего состояния.
+    Запись с новым id в deals — итоги раунда, в closed — итоги серии; правка
+    существующей записи (тот же id) голосом не читается."""
+    if ALICE_OFF or not isinstance(new_state, dict):
+        return
+    try:
+        old_state = old_state if isinstance(old_state, dict) else {}
+        if not old_state:
+            return          # самый первый state — тихо, без озвучки истории
+        old_closed = {c.get('id') for c in (old_state.get('closed') or []) if isinstance(c, dict)}
+        old_deals = {d.get('id') for d in (old_state.get('deals') or []) if isinstance(d, dict)}
+        fresh_closed = [c for c in (new_state.get('closed') or [])
+                        if isinstance(c, dict) and c.get('id') not in old_closed]
+        fresh_deals = [d for d in (new_state.get('deals') or [])
+                       if isinstance(d, dict) and d.get('id') not in old_deals]
+        text = ''
+        if fresh_closed:
+            text = alice_series_phrase(fresh_closed[-1])
+        elif fresh_deals:
+            text = alice_deal_phrase(new_state.get('names') or [], fresh_deals[-1].get('scores') or [])
+        if text:
+            threading.Thread(target=alice_say, args=(text,), daemon=True).start()
+    except Exception as e:
+        _alice_log('hook_error', '', False, '%s: %s' % (type(e).__name__, e))
+
+
 # ───────────────────────── устройства и приглашения ─────────────────────────
 # Схема: сервер выдаёт устройству секретный токен в HttpOnly-cookie и помнит,
 # к какому игроку оно привязано. Клиент больше не сообщает «кто он» — личность
@@ -2306,6 +2481,7 @@ def shared_state_post(body, dev):
         cur['rev'] += 1
         cur['state'] = new_state
         save_shared_state(cur)
+        alice_after_state_change(cur_state, new_state)
         return 200, {'ok': True, 'rev': cur['rev']}
 
 
@@ -2850,6 +3026,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {'ok': True})
             except Exception as e:
                 self._send(502, {'ok': False, 'error': str(e)[:300]})
+            return
+        if self.path.startswith('/api/alice-say'):
+            # ручная озвучка (проверка/кнопка): только ведущий
+            dev, code, err = auth(self, need_host=True)
+            if dev is None:
+                self._send(code, err)
+                return
+            body, e = self._json_body(16 * 1024)
+            if e:
+                self._send(400, {'ok': False, 'error': e})
+                return
+            ok, aerr = alice_say(str(body.get('text') or ''))
+            self._send(200, {'ok': True, 'spoke': ok, 'error': aerr or None, 'entity': ALICE_ENTITY})
             return
         if self.path.startswith('/api/names'):
             dev, dcode, derr = auth(self, need_host=True)
