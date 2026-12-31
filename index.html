@@ -792,7 +792,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v139';
+const APP_VERSION = 'ofc-v140';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3006,7 +3006,9 @@ function closeSeries(skipConfirm){
   const deals = state.deals || [];
   if (!deals.length){ alert('В серии нет раздач — закрывать нечего.'); return; }
   if (skipConfirm !== true && !confirm('Вы уверены? Закрыть серию (' + deals.length + ' раздач) и сохранить её в архив статистики? Текущая раздача очистится.')) return;
-  const text = resultsText();
+  const card = seriesCard();
+  const text = seriesCaption(card);
+  const fallback = resultsText();
   const recipients = tgTargetValid() ? [tgTarget()] : [];
   ensureClosed();
   const rec = buildSeriesRecord(deals, state.names, state.startedAt);
@@ -3024,7 +3026,7 @@ function closeSeries(skipConfirm){
   if (recipients.length){
     Promise.all(recipients.map(async chat_id => {
       const r = await fetch('/api/tg-send', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({chat_id, text})});
+        body: JSON.stringify({chat_id, text, card, fallback})});
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || 'ошибка Telegram');
       return chat_id;
@@ -3704,6 +3706,59 @@ function resultsText(){
     lines.push(ranked);
   });
   return lines.join('\n');
+}
+
+/* данные для инфографики итогов серии (PNG рисует сервер, recognizer/card.py) */
+function seriesCard(){
+  const deals = state.deals || [];
+  const NS = seats();
+  const tt = dealTimings();
+  const names = i => state.names[i] || ('Игрок ' + (i + 1));
+  const short = i => names(i).split(' ')[0];
+  const totals = Array(NS).fill(0), best = Array(NS).fill(null), worst = Array(NS).fill(null), wins = Array(NS).fill(0);
+  deals.forEach(d => {
+    const sc = (d.scores || []).slice(0, NS);
+    while (sc.length < NS) sc.push(0);
+    let top = null;
+    sc.forEach((v, i) => {
+      totals[i] += v;
+      if (best[i] === null || v > best[i]) best[i] = v;
+      if (worst[i] === null || v < worst[i]) worst[i] = v;
+      if (top === null || v > top) top = v;
+    });
+    sc.forEach((v, i) => { if (v === top) wins[i]++; });
+  });
+  const places = totals.map(v => 1 + totals.filter(x => x > v).length);
+  const order = Array.from({length: NS}, (_, i) => i)
+    .sort((a, b) => (places[a] - places[b]) || (totals[b] - totals[a]) || (a - b));
+  const fastest = tt.rows.reduce((a, r) => (!a || r.ms < a.ms ? r : a), null);
+  const slowest = tt.rows.reduce((a, r) => (!a || r.ms > a.ms ? r : a), null);
+  return {
+    date: tt.start != null ? new Date(tt.start).toLocaleDateString('ru-RU') : '',
+    time: tt.start != null ? fmtClock(tt.start) + '–' + fmtClock(tt.end) : '',
+    dur: fmtDur(tt.total),
+    rounds: deals.length,
+    players: order.map(i => ({name: names(i), short: short(i), color: CHART_COLORS[i], total: totals[i], wins: wins[i], place: places[i]})),
+    rb: order.map(i => ({short: short(i), color: CHART_COLORS[i], v: best[i] || 0})),
+    rw: order.map(i => ({short: short(i), color: CHART_COLORS[i], v: worst[i] || 0})),
+    fastest: fastest ? fmtDur(fastest.ms) : '',
+    slowest: slowest ? fmtDur(slowest.ms) : '',
+    list: tt.rows.map(r => {
+      const sc = (deals[r.i].scores || []).slice(0, NS);
+      while (sc.length < NS) sc.push(0);
+      const top = sc.length ? Math.max(...sc) : 0;
+      return {n: r.i + 1, t: fmtClock(r.to), dur: fmtDur(r.ms),
+        scores: order.map(i => ({short: short(i), color: CHART_COLORS[i], v: sc[i] || 0, top: sc[i] === top}))};
+    }),
+    site: location.host || ''
+  };
+}
+/* короткая подпись под картинкой итогов */
+function seriesCaption(card){
+  const p = (card.players || [])[0];
+  const t = 'OFC — итоги серии';
+  if (!p) return t;
+  return t + ' · ' + (card.date || '') + ' · победитель: ' + p.name + ' (' + (p.total > 0 ? '+' : '') + p.total + ')';
 }
 
 function renderHostBlock(){

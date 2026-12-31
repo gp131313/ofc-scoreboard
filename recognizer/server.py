@@ -32,6 +32,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from card import render_series_card  # инфографика итогов серии для Telegram (Pillow)
+
 ENV_PATH = os.environ.get('OFC_ENV_FILE') or os.path.expanduser('~/.hermes/.env')
 KEY_NAME = os.environ.get('OFC_KEY_NAME') or 'HERMES_CUSTOM_ROUTERAI_API_KEY'
 BASE = 'https://routerai.ru/api/v1'
@@ -74,6 +77,37 @@ REASONING_OFF = {MODEL_ALT: {'enabled': False}}
 # Ступени: (режим, модель, temperature, подпись, второй_кадр).
 # Если клиент прислал второй кадр серии — со 2-й ступени читаем его (другой момент,
 # другой смаз/блик), иначе остаётся повтор с temperature.
+def _tg_token():
+    """токен бота из файла, указанного в TG_BOT_TOKEN_FILE (секрет в репозиторий не попадает)"""
+    p = os.environ.get('TG_BOT_TOKEN_FILE') or ''
+    if p and os.path.exists(p):
+        return open(p, encoding='utf-8').read().strip()
+    return ''
+
+
+def _tg_send_photo(tok, chat_id, png, caption=''):
+    """sendPhoto multipart-ом; True — Telegram принял. Исключение/False — пусть вызывающий решает."""
+    import uuid
+    boundary = '----ofc' + uuid.uuid4().hex
+    parts = []
+    fields = {'chat_id': chat_id}
+    if caption:
+        fields['caption'] = caption
+    for k, v in fields.items():
+        parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                      % (boundary, k, v)).encode('utf-8'))
+    parts.append(('--%s\r\nContent-Disposition: form-data; name="photo"; filename="ofc-series.png"\r\n'
+                  'Content-Type: image/png\r\n\r\n' % boundary).encode('utf-8'))
+    parts.append(png)
+    parts.append(('\r\n--%s--\r\n' % boundary).encode('utf-8'))
+    body = b''.join(parts)
+    req = urllib.request.Request('https://api.telegram.org/bot%s/sendPhoto' % tok, data=body,
+                                 headers={'Content-Type': 'multipart/form-data; boundary=' + boundary})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        resp = json.loads(r.read().decode('utf-8'))
+    return bool(resp.get('ok'))
+
+
 def _escalation_ladder(has_alt):
     # 29.12.2026 (решение владельца): первая ступень снова — одна модель на всё фото
     # (медиана 18 с и 0.17 ₽ против 24 с и 0.88 ₽ у консилиума); консилиум трёх
@@ -3001,29 +3035,40 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(code, err)
                 return
             n = int(self.headers.get('Content-Length') or 0)
-            if n <= 0 or n > 64 * 1024:
+            if n <= 0 or n > 256 * 1024:
                 self._send(400, {'ok': False, 'error': 'плохое тело'})
                 return
             try:
                 body = json.loads(self.rfile.read(n).decode('utf-8'))
                 chat_id = str(body.get('chat_id') or '').strip()
                 text = str(body.get('text') or '').strip()
-                if not chat_id.lstrip('-').isdigit() or not text:
+                card = body.get('card') if isinstance(body.get('card'), dict) else None
+                fallback = str(body.get('fallback') or '').strip()
+                if not chat_id.lstrip('-').isdigit() or (not text and not card):
                     raise ValueError('нужен chat_id (число) и текст')
-                tok = ''
-                for p in (os.environ.get('TG_BOT_TOKEN_FILE') or '',):
-                    if p and os.path.exists(p):
-                        tok = open(p, encoding='utf-8').read().strip()
-                        break
+                tok = _tg_token()
                 if not tok:
                     raise ValueError('нет токена бота')
-                data = urllib.parse.urlencode({'chat_id': chat_id, 'text': text[:4000]}).encode()
+                photo_ok = False
+                if card:
+                    try:
+                        png = render_series_card(card)
+                        photo_ok = _tg_send_photo(tok, chat_id, png, text[:1024])
+                    except Exception as e:
+                        sys.stderr.write('tg card failed: %s\n' % e)
+                if photo_ok:
+                    self._send(200, {'ok': True, 'photo': True})
+                    return
+                fb = fallback or text
+                if not fb:
+                    raise ValueError('текст не передан, а картинка не ушла')
+                data = urllib.parse.urlencode({'chat_id': chat_id, 'text': fb[:4000]}).encode()
                 req = urllib.request.Request('https://api.telegram.org/bot%s/sendMessage' % tok, data=data)
                 with urllib.request.urlopen(req, timeout=20) as r:
                     resp = json.loads(r.read().decode('utf-8'))
                 if not resp.get('ok'):
                     raise ValueError(resp.get('description') or 'telegram error')
-                self._send(200, {'ok': True})
+                self._send(200, {'ok': True, 'photo': False})
             except Exception as e:
                 self._send(502, {'ok': False, 'error': str(e)[:300]})
             return
