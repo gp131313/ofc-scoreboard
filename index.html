@@ -779,7 +779,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v136';
+const APP_VERSION = 'ofc-v137';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2156,7 +2156,8 @@ function dupeWarn(){
   lastDupeWarn = key;
   openModal('<h2>⚠️ Дубли карт</h2>' +
     '<p>В раскладах повторяются карты: <b>' + escapeHtml(key) + '</b>.</p>' +
-    '<p class="muted">При этой колоде так быть не может — проверьте, какая карта распознана или введена неверно.</p>' +
+    '<p class="muted">При этой колоде так быть не может — проверьте, какая карта распознана или введена неверно.' +
+    ' Пока дубли не убраны, раунд не сохранится в серию.</p>' +
     '<div id="esc-msg" class="muted" style="margin:8px 0"></div>' +
     '<div class="footer-bar"><button class="btn primary" id="btn-dupe-ok">Понятно</button></div>');
   const b = $('btn-dupe-ok');
@@ -2172,11 +2173,17 @@ function updateConfirmHint(){
     if (handFull(state.cur.hands[i])) full.push(i);
     else wait.push(i);
   }
+  const dupe1 = deckLimit() === 1 ? dupeList(state.cur.hands) : [];
+  const dupeHint = dupe1.length
+    ? '<div class="err" style="margin-top:4px;">Дубли в колоде: ' + escapeHtml(dupeText(dupe1)) +
+      ' — с дублями раунд не сохранится (одна колода, 52 карты): исправьте карту.</div>' : '';
   if (state.cur.editingId){
     const allFull = !wait.length;
     box.innerHTML = '<span class="badge warn">раунд на правке</span> ' +
-      (allFull ? 'очки пересчитаны автоматически.' : 'не хватает карт — очки пересчитаются, когда у всех будет по 13 карт.') +
-      (allFull && !calcShown ? ' <button class="btn small" id="btn-reopen-calc">Показать итоги</button>' : '') +
+      (dupe1.length ? 'дубли в колоде — правка не сохранится, пока дубли не убраны.' :
+        (allFull ? 'очки пересчитаны автоматически.' : 'не хватает карт — очки пересчитаются, когда у всех будет по 13 карт.')) +
+      (allFull && !calcShown && !dupe1.length ? ' <button class="btn small" id="btn-reopen-calc">Показать итоги</button>' : '') +
+      dupeHint +
       ' <button class="btn small" id="btn-new-deal">Новый раунд</button>';
     const rbc = $('btn-reopen-calc');
     if (rbc) rbc.onclick = () => { calcShown = true; showDealResult(true); };
@@ -2199,10 +2206,13 @@ function updateConfirmHint(){
   if (!full.length){ box.textContent = ''; return; }
   if (!wait.length){
     const disputed = !!state.cur.disputed;
-    box.innerHTML = (disputed
-      ? '<span class="badge bad">раунд снят на исправление</span> — поправьте расклады, итоги появятся снова.'
-      : '<span class="badge ok">все расклады выложены ✓</span>') +
-      ((calcShown || disputed) ? ' <button class="btn small" id="btn-reopen-calc">Показать результат</button>' : '');
+    box.innerHTML = (dupe1.length
+      ? '<span class="badge bad">дубли в колоде</span> — раунд не засчитан, пока дубли не убраны.'
+      : (disputed
+        ? '<span class="badge bad">раунд снят на исправление</span> — поправьте расклады, итоги появятся снова.'
+        : '<span class="badge ok">все расклады выложены ✓</span>')) +
+      dupeHint +
+      ((calcShown || disputed) && !dupe1.length ? ' <button class="btn small" id="btn-reopen-calc">Показать результат</button>' : '');
     const rb = $('btn-reopen-calc');
     if (rb) rb.onclick = () => { calcShown = true; showDealResult(true); };
     return;
@@ -2216,7 +2226,9 @@ function maybeAutoCalc(){
   syncAutoDeal();
   if (calcShown || state.cur.disputed) return;
   if (state.cur.editingId) return;   // раунд на правке: итоги — по кнопке, не мешаем править
-  const ready = allHandsFull() || (state.cur.dealClosed && state.deals.some(d => d.id === state.cur.dealId));
+  // одна колода и дубли в раскладах — раунд не засчитываем и итоги не показываем
+  const dup = deckLimit() === 1 && dupeList(state.cur.hands).length > 0;
+  const ready = !dup && (allHandsFull() || (state.cur.dealClosed && state.deals.some(d => d.id === state.cur.dealId)));
   if (!ready) return;
   calcShown = true;
   showDealResult(true);
@@ -2228,6 +2240,17 @@ function handSig(h){ return (h.top || []).join(',') + '|' + (h.mid || []).join('
 function handsSig(hands){ return hands.map(handSig).join(';'); }
 function syncAutoDeal(){
   if (state.cur.disputed) return;
+  /* Одна колода (до 4 игроков): с дублями раунд не засчитывается и в серию не пишется.
+     Если запись текущего раунда уже была создана (дубль появился при правке) — снимаем её. */
+  if (deckLimit() === 1 && dupeList(state.cur.hands).length){
+    const cid = state.cur.dealId || 0;
+    if (!state.cur.editingId && cid > 0){
+      state.deals = state.deals.filter(x => x.id !== cid);
+      state.cur.dealId = 0;
+      save();
+    }
+    return;
+  }
   const editing = state.cur.editingId || 0;
   if (editing){
     // правка засчитанного раунда: запись обновляем интерактивно (любой игрок), стол не чистим,
@@ -3235,19 +3258,41 @@ function renderSeries(){
 }
 
 function renderChart(cum){
-  const W = 640, H = 240, P = 36;
+  const W = 640, H = 240, PL = 48, PR = 16, PT = 14, PB = 30;
   const n = cum[0].length;
   if (n < 2) return '<p class="muted" style="margin:0;">После двух раздач появится график.</p>';
   let mn = 0, mx = 0;
   cum.forEach(arr => arr.forEach(v => { if (v < mn) mn = v; if (v > mx) mx = v; }));
   if (mn === mx){ mn -= 1; mx += 1; }
-  const pad = (mx - mn) * 0.1;
-  mn -= pad; mx += pad;
-  const x = i => P + (i / (n - 1)) * (W - 2 * P);
-  const y = v => H - P - ((v - mn) / (mx - mn)) * (H - 2 * P);
+  // шкала: ровные отметки (1 / 2 / 2.5 / 5 × 10^k), целые — от 1
+  const rawStep = (mx - mn) / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const step = Math.max(1, (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag);
+  mn = Math.floor(mn / step) * step;
+  mx = Math.ceil(mx / step) * step;
+  const x = i => PL + (i / (n - 1)) * (W - PL - PR);
+  const y = v => H - PB - ((v - mn) / (mx - mn)) * (H - PT - PB);
+  const fmtV = v => String(Math.round(v * 10) / 10).replace('.', ',');
   let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '">';
-  svg += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="none"/>';
-  svg += '<line x1="' + P + '" y1="' + y(0) + '" x2="' + (W - P) + '" y2="' + y(0) + '" stroke="#3a475c" stroke-dasharray="4 4"/>';
+  // шкала очков: горизонтальная сетка и подписи слева
+  for (let v = mn; v <= mx + step / 2; v += step){
+    const yy = y(v).toFixed(1);
+    const zero = Math.abs(v) < step / 2;
+    svg += '<line x1="' + PL + '" y1="' + yy + '" x2="' + (W - PR) + '" y2="' + yy + '" stroke="' + (zero ? '#3a475c' : '#222c3c') + '"' + (zero ? ' stroke-dasharray="4 4"' : '') + ' stroke-width="1"/>';
+    svg += '<text x="' + (PL - 7) + '" y="' + yy + '" fill="#8b98ab" font-size="11" text-anchor="end" dominant-baseline="middle">' + fmtV(zero ? 0 : v) + '</text>';
+  }
+  // ось очков и ось раздач
+  svg += '<line x1="' + PL + '" y1="' + PT + '" x2="' + PL + '" y2="' + (H - PB) + '" stroke="#3a475c" stroke-width="1"/>';
+  svg += '<line x1="' + PL + '" y1="' + (H - PB) + '" x2="' + (W - PR) + '" y2="' + (H - PB) + '" stroke="#3a475c" stroke-width="1"/>';
+  // подписи раздач по нижней оси (прорежены, если их много)
+  const xs = Math.max(1, Math.ceil(n / 8));
+  const ticks = [];
+  for (let i = 0; i < n; i += xs) ticks.push(i);
+  if (ticks[ticks.length - 1] !== n - 1) ticks.push(n - 1);
+  ticks.forEach(i => {
+    svg += '<text x="' + x(i).toFixed(1) + '" y="' + (H - PB + 17) + '" fill="#8b98ab" font-size="11" text-anchor="middle">' + (i + 1) + '</text>';
+  });
   const colors = CHART_COLORS;
   for (let p = 0; p < cum.length; p++){
     const pts = cum[p].map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
@@ -3918,7 +3963,10 @@ function showRecognized(d){
       }
     }
     const du = recogDupes();
-    if (du.length && !confirm('Дубли в колоде: ' + dupeText(du) + '. Похоже, распознано неверно. Всё равно заполнить раздачу?')) return;
+    if (du.length){
+      alert('Дубли в колоде: ' + dupeText(du) + '. При одной колоде так быть не может — нажмите на неверную карту прямо здесь и выберите правильную или переснимите стол.');
+      return;
+    }
     let applied = 0;
     // не затираем чужие выложенные расклады молча: спрашиваем подтверждение
     const busy = [];
