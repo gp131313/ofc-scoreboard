@@ -779,7 +779,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v137';
+const APP_VERSION = 'ofc-v138';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3258,7 +3258,7 @@ function renderSeries(){
 }
 
 function renderChart(cum){
-  const W = 640, H = 240, PL = 48, PR = 16, PT = 14, PB = 30;
+  const W = 640, H = 240, PL = 16, PR = 48, PT = 14, PB = 30;
   const n = cum[0].length;
   if (n < 2) return '<p class="muted" style="margin:0;">После двух раздач появится график.</p>';
   let mn = 0, mx = 0;
@@ -3280,10 +3280,10 @@ function renderChart(cum){
     const yy = y(v).toFixed(1);
     const zero = Math.abs(v) < step / 2;
     svg += '<line x1="' + PL + '" y1="' + yy + '" x2="' + (W - PR) + '" y2="' + yy + '" stroke="' + (zero ? '#3a475c' : '#222c3c') + '"' + (zero ? ' stroke-dasharray="4 4"' : '') + ' stroke-width="1"/>';
-    svg += '<text x="' + (PL - 7) + '" y="' + yy + '" fill="#8b98ab" font-size="11" text-anchor="end" dominant-baseline="middle">' + fmtV(zero ? 0 : v) + '</text>';
+    svg += '<text x="' + (W - PR + 7) + '" y="' + yy + '" fill="#8b98ab" font-size="11" text-anchor="start" dominant-baseline="middle">' + fmtV(zero ? 0 : v) + '</text>';
   }
-  // ось очков и ось раздач
-  svg += '<line x1="' + PL + '" y1="' + PT + '" x2="' + PL + '" y2="' + (H - PB) + '" stroke="#3a475c" stroke-width="1"/>';
+  // ось очков (справа) и ось раздач
+  svg += '<line x1="' + (W - PR) + '" y1="' + PT + '" x2="' + (W - PR) + '" y2="' + (H - PB) + '" stroke="#3a475c" stroke-width="1"/>';
   svg += '<line x1="' + PL + '" y1="' + (H - PB) + '" x2="' + (W - PR) + '" y2="' + (H - PB) + '" stroke="#3a475c" stroke-width="1"/>';
   // подписи раздач по нижней оси (прорежены, если их много)
   const xs = Math.max(1, Math.ceil(n / 8));
