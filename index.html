@@ -116,6 +116,19 @@ button{font-family:inherit;}
 .stbl td.place{text-align:center; padding-left:2px; padding-right:2px;}
 .stbl td.num{font-variant-numeric:tabular-nums;}
 .stbl tr.cur-row td{background:rgba(79,156,249,.08);}
+/* итоги серии в окне результата раздачи: заголовок, бары, строки */
+.series-head{display:flex; flex-wrap:wrap; gap:2px 10px; align-items:baseline; margin:16px 0 6px;}
+.series-head h3{margin:0; font-size:16px;}
+.sbars{display:flex; flex-direction:column; gap:5px; margin:10px 0 8px;}
+.sbar-row{display:flex; align-items:center; gap:8px; font-size:13px;}
+.sbar-name{flex:0 0 84px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:800;}
+.sbar-track{flex:1 1 auto; min-width:60px; height:13px; border-radius:7px; background:rgba(255,255,255,.07); overflow:hidden;}
+.sbar-track i{display:block; height:100%; border-radius:7px;}
+.sbar-track i.posb{background:linear-gradient(90deg,#2f7a45,#7fd487);}
+.sbar-track i.negb{background:linear-gradient(90deg,#7a2f2f,#ff9d9d);}
+.sbar-val{flex:0 0 42px; text-align:right; font-variant-numeric:tabular-nums; font-weight:800;}
+.sline{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; font-size:13px; padding:3px 0; line-height:1.35;}
+.sline .sp{white-space:nowrap;}
 .photo-stage{display:flex; flex-direction:column; align-items:center; gap:10px; position:sticky; top:0; z-index:40;
   padding:6px 0 4px; margin:0 0 10px;}
 /* Сцена съёмки — просто рамка с камерой на весь экран: без цветной заливки и анимаций (27.12.2026) */
@@ -779,7 +792,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v138';
+const APP_VERSION = 'ofc-v139';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2704,26 +2717,63 @@ function seriesCum(deals, NS){
   });
   return cum;
 }
-/* статистика серии — в окне итогов раунда (места, очки за серию, среднее) */
+/* итоги серии — в окне результата раздачи: медали, бары, победитель, раунды */
 function seriesSummaryHtml(){
   const deals = state.deals || [];
   if (!deals.length) return '';
   const NS = seats();
-  const totals = Array(NS).fill(0);
-  deals.forEach(d => { for (let i = 0; i < NS; i++) totals[i] += (d.scores && d.scores[i]) || 0; });
+  const names = i => state.names[i] || ('Игрок ' + (i + 1));
+  const short = i => names(i).split(' ')[0];
+  const sign = v => (v > 0 ? '+' : '') + v;
+  const tt = dealTimings();
+  const totals = Array(NS).fill(0), best = Array(NS).fill(null), worst = Array(NS).fill(null), wins = Array(NS).fill(0);
+  deals.forEach(d => {
+    const sc = (d.scores || []).slice(0, NS);
+    while (sc.length < NS) sc.push(0);
+    let top = null;
+    sc.forEach((v, i) => {
+      totals[i] += v;
+      if (best[i] === null || v > best[i]) best[i] = v;
+      if (worst[i] === null || v < worst[i]) worst[i] = v;
+      if (top === null || v > top) top = v;
+    });
+    sc.forEach((v, i) => { if (v === top) wins[i]++; });
+  });
   const places = totals.map(v => 1 + totals.filter(x => x > v).length);
   const order = Array.from({length: NS}, (_, i) => i)
     .sort((a, b) => (places[a] - places[b]) || (totals[b] - totals[a]) || (a - b));
   let rows = '';
   for (const i of order){
     rows += '<tr><td>' + medalFor(places[i]) + '</td>' +
-      '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(state.names[i]) + '</td>' +
-      '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' +
-        (totals[i] > 0 ? '+' : '') + totals[i] + '</b></td></tr>';
+      '<td><b style="color:' + COLORS[i] + '">●</b> ' + escapeHtml(names(i)) + '</td>' +
+      '<td class="num ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '"><b>' + sign(totals[i]) + '</b></td>' +
+      '<td class="num">' + wins[i] + '</td></tr>';
   }
-  return '<div id="modal-series-stats"><h3 style="margin:16px 0 6px">Статистика серии · раздач: ' + deals.length + '</h3>' +
-    '<table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th class="num"><span class="thl">Очки</span></th></tr></thead>' +
-    '<tbody>' + rows + '</tbody></table>' +
+  const maxAbs = Math.max(1, ...totals.map(v => Math.abs(v)));
+  let bars = '';
+  for (const i of order){
+    const w = Math.max(3, Math.round(Math.abs(totals[i]) / maxAbs * 100));
+    bars += '<div class="sbar-row"><span class="sbar-name" style="color:' + COLORS[i] + '">' + escapeHtml(short(i)) + '</span>' +
+      '<span class="sbar-track"><i class="' + (totals[i] >= 0 ? 'posb' : 'negb') + '" style="width:' + w + '%"></i></span>' +
+      '<span class="sbar-val ' + (totals[i] > 0 ? 'pos' : totals[i] < 0 ? 'neg' : '') + '">' + sign(totals[i]) + '</span></div>';
+  }
+  const leader = order[0];
+  const fastest = tt.rows.reduce((a, r) => (!a || r.ms < a.ms ? r : a), null);
+  const slowest = tt.rows.reduce((a, r) => (!a || r.ms > a.ms ? r : a), null);
+  const bestLine = order.map(i => '<span class="sp"><span style="color:' + COLORS[i] + '">' + escapeHtml(short(i)) + '</span> <b>' + sign(best[i] || 0) + '</b></span>').join('');
+  const worstLine = order.map(i => '<span class="sp"><span style="color:' + COLORS[i] + '">' + escapeHtml(short(i)) + '</span> <b>' + sign(worst[i] || 0) + '</b></span>').join('');
+  const head = (tt.start != null ? new Date(tt.start).toLocaleDateString('ru-RU') + ' · ' + fmtClock(tt.start) + '–' + fmtClock(tt.end) + ' · ' + fmtDur(tt.total) + ' · ' : '');
+  return '<div id="modal-series-stats">' +
+    '<div class="series-head"><h3>🏆 Итоги серии</h3><span class="muted">' + (head ? '<span style="white-space:nowrap">' + head + '</span>' : '') + '<span style="white-space:nowrap">раздач: ' + deals.length + '</span></span></div>' +
+    '<table class="stbl"><thead><tr><th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th>' +
+      '<th class="num"><span class="thl">Очки</span></th><th class="num"><span class="thl">Лучших</span></th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table>' +
+    '<div class="sbars">' + bars + '</div>' +
+    '<div class="sline">🏆 <b>Победитель:</b> <span style="color:' + COLORS[leader] + '">' + escapeHtml(names(leader)) + '</span> <b>' +
+      sign(totals[leader]) + '</b> <span class="muted">· лучших раундов: ' + wins[leader] + '</span></div>' +
+    '<div class="sline"><b>Лучший раунд:</b> ' + bestLine + '</div>' +
+    '<div class="sline"><b>Худший раунд:</b> ' + worstLine + '</div>' +
+    (fastest ? '<div class="sline"><b>Темп:</b> быстрый раунд ' + fmtDur(fastest.ms) + ', долгий ' + fmtDur(slowest.ms) + '</div>' : '') +
     '<div id="modal-series-chart" style="margin-top:14px">' + renderChart(seriesCum(deals, NS)) + '</div></div>';
 }
 function showDealResult(autoScroll){
