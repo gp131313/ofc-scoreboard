@@ -806,7 +806,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v144';
+const APP_VERSION = 'ofc-v145';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3167,6 +3167,104 @@ function statsScope(){
   return list;
 }
 
+/* ───────────────────────── турнирные таблицы: год и месяц ─────────────────────────
+   Правило владельца: серия идёт в тот год и месяц, в котором НАЧАТА —
+   серия, начатая 31 декабря и закрытая 1 января в 1:30, считается за прошлый год,
+   а новый год (и новый месяц) начинаются с нуля. В зачёт — сумма очков за серии
+   периода (закрытые и текущая); зачёт общий по форматам OFC/Ананас. */
+const MONTH_NAMES = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+
+function seriesPeriod(x){
+  const t = x.startedAt || (x.deals && x.deals[0] && x.deals[0].ts) || x.endedAt || null;
+  if (t == null) return null;
+  const d = new Date(t);
+  return {year: d.getFullYear(), month: d.getMonth()};
+}
+
+function tourAgg(sub, N){
+  const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, wins: 0, bs: null}));
+  sub.forEach(x => {
+    for (let i = 0; i < N; i++){
+      if (!(x.totals && i < x.totals.length)) continue;
+      if (Array.isArray(x.roster) && x.roster.length && x.roster.indexOf(i) < 0) continue;  // не участник серии (Ананас)
+      const pl = (x.players && x.players[i]) || {};
+      const t = x.totals[i] || 0;
+      agg[i].series++;
+      agg[i].rounds += pl.rounds || x.rounds || 0;
+      agg[i].total += t;
+      agg[i].wins += pl.wins || 0;
+      agg[i].bs = agg[i].bs === null ? t : Math.max(agg[i].bs, t);
+    }
+  });
+  return agg.filter(a => a.series > 0);
+}
+
+function tourWinnerHtml(agg, nm){
+  const max = Math.max(...agg.map(a => a.total));
+  return agg.filter(a => a.total === max).map(a => '🥇 <b style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</b> <b>' +
+    (a.total > 0 ? '+' : '') + a.total + '</b>').join(' · ');
+}
+
+function tourTableHtml(agg, nm){
+  const sorted = agg.slice().sort((a, b) => (b.total - a.total) || (b.wins - a.wins) || (a.i - b.i));
+  const placeOf = a => 1 + agg.filter(b => b.total > a.total).length;
+  const fmtWins = w => Number.isInteger(w) ? String(w) : w.toFixed(1);
+  let h = '<div class="tbl-wrap"><table class="stbl"><thead><tr>' +
+    '<th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th>' +
+    '<th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th>' +
+    '<th><span class="thl">Очки</span></th><th><span class="thl">Победы в сериях</span></th>' +
+    '<th><span class="thl">Лучшая серия</span></th></tr></thead><tbody>';
+  sorted.forEach(a => {
+    h += '<tr><td class="place">' + medalFor(placeOf(a)) + '</td>' +
+      '<td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
+      '<td class="num">' + a.series + '</td>' +
+      '<td class="num">' + a.rounds + '</td>' +
+      '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
+      '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
+      '<td class="num">' + (a.bs === null ? '—' : (a.bs > 0 ? '+' + a.bs : a.bs)) + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+function tournamentHtml(series, N, nm){
+  const years = {}, months = {};
+  series.forEach(x => {
+    const p = seriesPeriod(x);
+    if (!p) return;
+    (years[p.year] = years[p.year] || []).push(x);
+    const mk = p.year + '-' + String(p.month + 1).padStart(2, '0');
+    (months[mk] = months[mk] || []).push(x);
+  });
+  const now = new Date();
+  const curY = String(now.getFullYear());
+  const curM = curY + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  let h = '<div class="panel"><h2>Турнирные таблицы</h2>' +
+    '<p class="muted" style="margin-top:0">Серия относится к году и месяцу, в котором она начата: серия, начатая 31 декабря, а закрытая 1 января в 1:30, идёт в прошлый год. ' +
+    'Новый год и новый месяц начинаются с нуля. В зачёт — сумма очков за серии периода (OFC и Ананас вместе); при равных очках место делится. Закрытые серии и текущая — обе в счёте.</p>';
+  const yearKeys = Object.keys(years).sort((a, b) => b - a);
+  if (yearKeys.indexOf(curY) < 0) yearKeys.unshift(curY);
+  h += '<h3 style="margin:14px 0 6px">Годы</h3>';
+  yearKeys.forEach(y => {
+    const sub = years[y] || [];
+    if (!sub.length){ h += '<p class="muted" style="margin:0 0 8px">Год ' + y + ' — серий пока нет, счёт с нуля.</p>'; return; }
+    const agg = tourAgg(sub, N);
+    h += '<h3 style="margin:14px 0 6px">Год ' + y + ' · ' + tourWinnerHtml(agg, nm) + '</h3>' + tourTableHtml(agg, nm);
+  });
+  const monthKeys = Object.keys(months).sort((a, b) => b.localeCompare(a));
+  if (monthKeys.indexOf(curM) < 0) monthKeys.unshift(curM);
+  h += '<h3 style="margin:18px 0 6px">Месяцы</h3>';
+  monthKeys.forEach(mk => {
+    const yy = mk.slice(0, 4), mm = Number(mk.slice(5, 7));
+    const name = MONTH_NAMES[mm - 1] || ('месяц ' + mm);
+    const label = name.charAt(0).toUpperCase() + name.slice(1) + ' ' + yy;
+    const sub = months[mk] || [];
+    if (!sub.length){ h += '<p class="muted" style="margin:0 0 8px">' + label + ' — серий пока нет, счёт с нуля.</p>'; return; }
+    const agg = tourAgg(sub, N);
+    h += '<h3 style="margin:14px 0 6px">' + label + ' · ' + tourWinnerHtml(agg, nm) + '</h3>' + tourTableHtml(agg, nm);
+  });
+  return h + '</div>';
+}
+
 /* ── статистика распознавания (по журналу сервера) ─────────────── */
 function recogStatsPanelHtml(){
   return '<div class="panel"><h2>Распознавание раскладов</h2>' +
@@ -3325,6 +3423,9 @@ function renderStats(){
   const roundsAll = series.reduce((a, x) => a + x.rounds, 0);
   const durAll = series.reduce((a, x) => a + (x.durationMs || 0), 0);
   let h = '';
+
+  // ── Турнирные таблицы: годы и месяцы (по дате начала серии)
+  h += tournamentHtml(series, N, nm);
 
   // ── Серии (общий список, формат — колонкой)
   h += '<div class="panel"><h2>Серии</h2><p class="muted" style="margin-top:0">Закрытых серий: ' + closedCount +
