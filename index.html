@@ -661,7 +661,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
           <h2>Фэнтезиленд (Fantasy Land)</h2>
           <ul>
             <li><b>Вход:</b> пара дам и выше наверху (QQ+; в части домашних правил — сет+). Следующая раздача приходит сразу <b>13 картами</b> (в «Ананасе» — 14, один сброс).</li>
-            <li><b>Остаться:</b> в «Ананасе» — сет наверху или каре и выше внизу. Фулл-хаус в средней линии <u>не годится</u>.</li>
+            <li><b>Остаться:</b> только сет наверху или каре и выше внизу (фулл-хаус в средней линии <u>не годится</u>). Пара дам и выше годится лишь для входа.</li>
             <li><b>Выход:</b> условие не собрано — возвращаешься к обычной раздаче.</li>
           </ul>
         </div>
@@ -814,7 +814,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v148';
+const APP_VERSION = 'ofc-v149';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -956,19 +956,33 @@ function evalHand(hand){
 }
 
 /* ───────────────────────── фэнтези-лэнд ─────────────────────────
-   вход/удержание: верхняя линия — пара дам или выше (QQ+), либо сет; фол — не заработал.
-   Классический OFC: следующая раздача приходит игроку сразу 13 картами. */
-function earnsFantasy(hand){
+   Вход: верхняя линия — пара дам или выше (QQ+), либо сет; фол — не заработал.
+   Остаться (игрок уже был в фэнтези на эту раздачу): только сет наверху или каре и выше внизу
+   (фулл-хаус в средней не годится). Классический OFC: следующая раздача приходит 13 картами сразу. */
+function earnsFantasy(hand, stay){
   if (!hand) return false;
   const ev = evalHand(hand);
   if (!ev.complete || !ev.valid) return false;
   const t = ev.lines.top.ev;
+  if (stay) return t.k === 2 || ev.lines.bot.ev.k >= 7;   // сет наверху или каре+/стрит-флеш внизу
   return t.k === 2 || (t.k === 1 && t.key[0] >= 10);
 }
-function fantasyList(hands){
+/* prev — индексы тех, кто пришёл в эту раздачу из фэнтези (удержание) */
+function fantasyList(hands, prev){
   const out = [];
-  for (let i = 0; i < (hands ? hands.length : 0); i++) if (earnsFantasy(hands[i])) out.push(i);
+  const stay = Array.isArray(prev) ? prev : [];
+  for (let i = 0; i < (hands ? hands.length : 0); i++) if (earnsFantasy(hands[i], stay.indexOf(i) >= 0)) out.push(i);
   return out;
+}
+/* кто был в фэнтези на раздачу с id (или на следующую раздачу, если id не задан) */
+function prevFantasy(beforeId){
+  const ds = state.deals || [];
+  if (!ds.length) return [];
+  let idx = ds.length - 1;
+  if (beforeId) idx = ds.findIndex(x => x.id === beforeId) - 1;
+  if (idx < 0) return [];
+  const p = ds[idx];
+  return (p && Array.isArray(p.fantasy)) ? p.fantasy : [];
 }
 /* кто в фэнтези-лэнде на текущую раздачу — по последней записи серии */
 function fantasyNow(){
@@ -2378,7 +2392,7 @@ function syncAutoDeal(){
       const r = calculateDeal(state.cur.hands, participants());
       d.hands = JSON.parse(JSON.stringify(state.cur.hands));
       d.scores = r.scores.slice();
-      d.fantasy = fantasyList(state.cur.hands);
+      d.fantasy = fantasyList(state.cur.hands, prevFantasy(d.id));
       d.fixes = (state.cur.fixes || []).slice();
       state.deals = state.deals.slice();
       save();
@@ -2416,14 +2430,14 @@ function syncAutoDeal(){
       const r = calculateDeal(state.cur.hands, participants());
       d = {id: now, ts: now, hands: JSON.parse(JSON.stringify(state.cur.hands)),
         scores: r.scores.slice(), manual: false, fixes: (state.cur.fixes || []).slice(), auto: true,
-        fantasy: fantasyList(state.cur.hands)};
+        fantasy: fantasyList(state.cur.hands, prevFantasy(0))};
       state.deals.push(d);
     }
   } else if (d.hands && handsSig(d.hands) !== sig){
     const r = calculateDeal(state.cur.hands, participants());
     d.hands = JSON.parse(JSON.stringify(state.cur.hands));
     d.scores = r.scores.slice();
-    d.fantasy = fantasyList(state.cur.hands);
+    d.fantasy = fantasyList(state.cur.hands, prevFantasy(d.id));
   }
   // раунд засчитан: стол свободен под следующий раунд — руки очищаются сами
   state.cur.dealId = d.id;
@@ -2924,7 +2938,7 @@ function showDealResult(autoScroll){
     '<div class="ah-grid">' + handsHtml + '</div>' +
     '<table class="stbl" style="margin-top:12px"><thead><tr><th><span class="thl">Игрок</span></th><th class="num"><span class="thl">Роялти</span></th><th class="num"><span class="thl">Очки</span></th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:12px">' + pairRows + '</div>' +
-    (() => { const fz = fantasyList(hands);
+    (() => { const fz = fantasyList(hands, prevFantasy(state.cur.dealId || 0));
       return fz.length ? '<p style="margin:14px 0 0"><span class="badge fz">фэнтези-лэнд</span> ' +
         fz.map(i => '<b>' + escapeHtml(state.names[i] || ('Игрок ' + (i + 1))) + '</b>').join(', ') +
         ' — в следующей раздаче получают 13 карт сразу.</p>' : ''; })() +
