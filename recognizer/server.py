@@ -2437,7 +2437,7 @@ def shared_state_post(body, dev):
                 new_hand = new_hands[j] if j < len(new_hands) else None
                 if _hand_sig(old_hand) != _hand_sig(new_hand):
                     return 403, {'ok': False, 'error': 'нельзя менять чужой расклад', 'rev': cur['rev'], 'state': cur_state}
-            protected = ('closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat', 'bench')
+            protected = ('closed', 'names', 'seats', 'profiles', 'startedAt', 'host', 'tgChat', 'bench', 'game', 'roster')
             if any(new_state.get(k) != cur_state.get(k) for k in protected):
                 return 403, {'ok': False, 'error': 'эти поля меняет только ведущий', 'rev': cur['rev'], 'state': cur_state}
             # Белый список для не-ведущего: своя рука, cur.active, cur.line и журнал исправлений cur.fixes.

@@ -20,6 +20,7 @@ state = {
     'cur': {'hands': [dict(blank) for _ in range(4)], 'active': 0, 'line': 'top',
             'fixes': [], 'disputed': 0, 'dealId': 0, 'dealClosed': False},
     'deals': [], 'closed': [], 'bench': [], 'startedAt': None, 'tgChat': '', 'fiftyAlerted': False,
+    'game': 'ofc', 'roster': [],
 }
 with open(os.path.join(SDIR, 'ofc-state.json'), 'w') as f:
     json.dump({'rev': 1, 'state': state}, f)
@@ -77,6 +78,14 @@ check('T3 своя рука -> 200, rev=2', st == 200 and d.get('rev') == 2, (st
 s4 = json.loads(json.dumps(state)); s4['cur']['disputed'] = 123
 st, d = req('POST', '/api/state', 'tok1', {'rev': 2, 'state': s4})
 check('T4 не-ведущий disputed -> 403', st == 403, (st, d))
+
+# T4b/T4c: формат серии (game) и участники (roster) — только ведущий
+s4b = json.loads(json.dumps(state)); s4b['game'] = 'pineapple'
+st, d = req('POST', '/api/state', 'tok1', {'rev': 2, 'state': s4b})
+check('T4b не-ведущий game -> 403', st == 403, (st, d))
+s4c = json.loads(json.dumps(state)); s4c['roster'] = [0, 1]
+st, d = req('POST', '/api/state', 'tok1', {'rev': 2, 'state': s4c})
+check('T4c не-ведущий roster -> 403', st == 403, (st, d))
 
 # T5: не-ведущий не может добавить новое top-level поле
 s5 = json.loads(json.dumps(state)); s5['foo'] = 'bar'

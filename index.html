@@ -544,6 +544,17 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
   <!-- ИГРОКИ / НАСТРОЙКИ -->
   <section id="view-players" class="hidden">
+    <div class="panel" id="game-panel">
+      <h2>Формат серии</h2>
+      <p class="muted" style="margin-top:0">Формат фиксируется на серию — переключить можно, пока в серии нет раздач. <b>Pineapple «Ананас»</b>: 17 карт на игрока (5 + 4 раунда по 3, один сброс), до 3 участников. Статистика по форматам ведётся раздельно.</p>
+      <div class="row" id="game-edit"></div>
+      <p class="muted" id="game-note" style="margin-bottom:0"></p>
+      <div id="roster-block" class="hidden">
+        <p class="muted" style="margin:12px 0 6px">Участники серии (2–3 игрока) — нажмите, чтобы отметить:</p>
+        <div class="row" id="roster-edit"></div>
+        <p class="muted" id="roster-note" style="margin-bottom:0"></p>
+      </div>
+    </div>
     <div class="panel">
       <h2>Игроков за столом</h2>
       <p class="muted" style="margin-top:0">2–4 игрока — одна колода (52 карты, карты не повторяются). 5–8 игроков — две колоды (104 карты, до 2 копий каждой карты, дубли разрешены).</p>
@@ -795,7 +806,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v143';
+const APP_VERSION = 'ofc-v144';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1140,8 +1151,10 @@ function liveScores(){
   const N = hands.length;
   const scores = Array(N).fill(0), cnt = Array(N).fill(0);
   const pairs = [];
-  for (let i = 0; i < N; i++){
-    for (let j = i + 1; j < N; j++){
+  const act = (typeof participants === 'function') ? participants() : Array.from({length: N}, (_, i) => i);
+  for (let a = 0; a < act.length; a++){
+    for (let b = a + 1; b < act.length; b++){
+      const i = act[a], j = act[b];
       if (!full[i] || !full[j]) continue;
       const r = pairResult(evs[i], evs[j]);
       scores[i] += r.si; scores[j] -= r.si;
@@ -1156,7 +1169,8 @@ function renderLiveScore(){
   const box = $(dealMode === 'all' ? 'live-score-all' : 'live-score-input');
   if (!box) return;
   const {evs, full, scores, cnt, pairs} = liveScores();
-  const fullCount = full.filter(Boolean).length;
+  const act = participants();
+  const fullCount = act.filter(i => full[i]).length;
   const cardsOf = i => { const h = state.cur.hands[i]; return h.top.length + h.mid.length + h.bot.length; };
   if (fullCount < 2){
     box.innerHTML = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><p class="muted" style="margin:0">' +
@@ -1165,7 +1179,7 @@ function renderLiveScore(){
   }
   const best = Math.max(...scores);
   let html = '<div class="panel ls-panel"><h2>Счёт сейчас</h2><div class="ls-rows">';
-  for (let i = 0; i < seats(); i++){
+  for (const i of act){
     let st;
     if (!full[i]) st = '<span class="muted">' + cardsOf(i) + '/13</span>';
     else if (!evs[i].valid) st = '<span class="badge bad">ФОЛ</span>';
@@ -1182,8 +1196,9 @@ function renderLiveScore(){
   // кто с кем бьётся — все пары; готовые считаются сразу, по мере заполнения раскладов
   const done = new Map(pairs.map(p => [p.i + '-' + p.j, p]));
   html += '<div class="ls-pairs"><div class="ls-pairs-h">Кто с кем</div>';
-  for (let i = 0; i < seats(); i++){
-    for (let j = i + 1; j < seats(); j++){
+  for (let ai = 0; ai < act.length; ai++){
+    for (let aj = ai + 1; aj < act.length; aj++){
+      const i = act[ai], j = act[aj];
       const p = done.get(i + '-' + j);
       if (p){
         const cls = p.si > 0 ? 'pos' : p.si < 0 ? 'neg' : '';
@@ -1205,20 +1220,22 @@ function renderLiveScore(){
       }
     }
   }
-  html += '</div><p class="muted" style="margin:8px 0 0">' + (fullCount === seats()
+  html += '</div><p class="muted" style="margin:8px 0 0">' + (fullCount === act.length
     ? 'Все расклады готовы — очки окончательные.'
     : 'Считается между готовыми (13 карт) игроками; фол — −6 каждому сопернику.') + '</p></div>';
   box.innerHTML = html;
 }
 
 /* ───────────────────────── подсчёт раздачи ───────────────────────── */
-function calculateDeal(hands){
+function calculateDeal(hands, act){
   const evs = hands.map(evalHand);
   const N = hands.length;
   const scores = Array(N).fill(0);
   const pairs = [];
-  for (let i = 0; i < N; i++){
-    for (let j = i + 1; j < N; j++){
+  const idx = Array.isArray(act) ? act.filter(i => i >= 0 && i < N) : Array.from({length: N}, (_, i) => i);
+  for (let a = 0; a < idx.length; a++){
+    for (let b = a + 1; b < idx.length; b++){
+      const i = idx[a], j = idx[b];
       const r = pairResult(evs[i], evs[j]);
       pairs.push({i, j, si: r.si, detail: r.detail});
       scores[i] += r.si;
@@ -1236,6 +1253,18 @@ const SEATS = ['Жёлтая · BLIND', 'Синяя · LITTLE BLIND', 'Бела�
 
 function blankHand(){ return {top:[], mid:[], bot:[]}; }
 function seats(){ return (state && state.seats) || 4; }
+/* ── формат серии: классический OFC или Pineapple («Ананас», до 3 игроков) ── */
+const MAX_PINEAPPLE = 3;
+const GAME_LABEL = {ofc: 'OFC (классический)', pineapple: 'Pineapple «Ананас»'};
+function gameNow(){ return state.game === 'pineapple' ? 'pineapple' : 'ofc'; }
+/* кто участвует в серии: в OFC — все места, в Pineapple — выбранный список (2–3) */
+function participants(){
+  const n = seats();
+  if (gameNow() !== 'pineapple') return Array.from({length: n}, (_, i) => i);
+  const r = (Array.isArray(state.roster) ? state.roster : []).filter(i => i >= 0 && i < n);
+  return r.length >= 2 ? r.slice() : Array.from({length: Math.min(n, MAX_PINEAPPLE)}, (_, i) => i);
+}
+function isParticipant(i){ return participants().indexOf(i) >= 0; }
 function blankHands(n){
   const k = n || seats();
   const a = [];
@@ -1252,6 +1281,8 @@ let state = {
   profiles: [{photo: ''}, {photo: ''}, {photo: ''}, {photo: ''}],
   closed: [],
   cur: {hands: blankHands(4), active: 0, line: 'top'},
+  game: 'ofc',   // формат серии: 'ofc' | 'pineapple' («Ананас»)
+  roster: [],    // участники серии в Pineapple (индексы мест); пусто — все места
 };
 
 // приводит state к согласованному виду: seats 2..8, массивы игроков одной длины
@@ -1305,6 +1336,14 @@ function normalizeState(){
     name: String(b.name || 'Игрок'), photo: String(b.photo || ''), tg: String(b.tg || ''),
     slot: (typeof b.slot === 'number' && b.slot >= 0) ? b.slot : null,
     deviceIds: Array.isArray(b.deviceIds) ? b.deviceIds.map(String) : [] }));
+  // формат серии и участники (Pineapple — до 3 игроков)
+  if (state.game !== 'pineapple') state.game = 'ofc';
+  let ro = Array.isArray(state.roster) ? state.roster : [];
+  ro = [...new Set(ro.filter(i => Number.isInteger(i) && i >= 0 && i < n))].sort((a, b) => a - b);
+  if (ro.length < 2) ro = [];
+  if (state.game === 'pineapple' && ro.length > MAX_PINEAPPLE) ro = ro.slice(0, MAX_PINEAPPLE);
+  state.roster = ro;
+  if (state.game === 'pineapple' && participants().indexOf(state.cur.active) < 0) state.cur.active = participants()[0];
   ensureClosed();
   ensureProfiles();
 }
@@ -1735,7 +1774,7 @@ function orderCards(arr){ return rcOrder === 'asc' ? ascCards(arr) : sortCards(a
 
 /* ───────────────────────── рендер: раздача ───────────────────────── */
 function activeHand(){ return state.cur.hands[state.cur.active]; }
-function deckLimit(){ return seats() > 4 ? 2 : 1; }   // 5+ игроков — двойная колода
+function deckLimit(){ return participants().length > 4 ? 2 : 1; }   // 5+ игроков — двойная колода
 function cardTotals(){ // сколько копий каждой карты стоит в раздаче
   const cnt = new Map();
   state.cur.hands.forEach(h => ['top', 'mid', 'bot'].forEach(ln => h[ln].forEach(c => cnt.set(c, (cnt.get(c) || 0) + 1))));
@@ -1977,7 +2016,7 @@ function publishFx(i){
 /* кто-то только что выложил все 13 карт — показываем это и озвучиваем */
 function notePublished(){
   const now = [];
-  for (let i = 0; i < seats(); i++) now.push(handFull(state.cur.hands[i]));
+  for (const i of participants()) now.push(handFull(state.cur.hands[i]));
   if (pubPrev === null || pubPrev.length !== now.length){ pubPrev = now; return; }
   const fresh = [];
   for (let i = 0; i < now.length; i++) if (now[i] && !pubPrev[i]) fresh.push(i);
@@ -1992,7 +2031,7 @@ function notePublished(){
 /* ── раздача считается, когда у всех игроков выложены все 13 карт (отдельной кнопки подтверждения нет) ── */
 let calcShown = false;
 function allHandsFull(){
-  for (let i = 0; i < seats(); i++) if (!handFull(state.cur.hands[i])) return false;
+  for (const i of participants()) if (!handFull(state.cur.hands[i])) return false;
   return true;
 }
 /* любая правка карт — это новый расклад: результат пересчитаем заново, оспаривание снимаем */
@@ -2051,7 +2090,7 @@ function editDeal(dealId){
 function localCloseEdit(){
   state.cur.editingId = 0;
   state.cur.dealClosed = !!(state.cur.dealId && (state.deals || []).some(d => d.id === state.cur.dealId));
-  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
+  state.cur.hands = blankHands(); state.cur.active = participants()[0]; state.cur.line = 'top'; state.cur.fixes = [];
   calcShown = false;
   dealMode = 'all';
   save(); renderDeal();
@@ -2235,9 +2274,8 @@ function dupeWarn(){
 function updateConfirmHint(){
   const box = $('confirm-hint');
   if (!box) return;
-  const n = seats();
   const full = [], wait = [];
-  for (let i = 0; i < n; i++){
+  for (const i of participants()){
     if (handFull(state.cur.hands[i])) full.push(i);
     else wait.push(i);
   }
@@ -2328,7 +2366,7 @@ function syncAutoDeal(){
     if (!d || !Array.isArray(d.hands)) return;
     const sig = handsSig(state.cur.hands);
     if (handsSig(d.hands) !== sig){
-      const r = calculateDeal(state.cur.hands);
+      const r = calculateDeal(state.cur.hands, participants());
       d.hands = JSON.parse(JSON.stringify(state.cur.hands));
       d.scores = r.scores.slice();
       d.fantasy = fantasyList(state.cur.hands);
@@ -2366,14 +2404,14 @@ function syncAutoDeal(){
     if (!d){
       const now = Date.now();
       if (!state.startedAt) state.startedAt = now;
-      const r = calculateDeal(state.cur.hands);
+      const r = calculateDeal(state.cur.hands, participants());
       d = {id: now, ts: now, hands: JSON.parse(JSON.stringify(state.cur.hands)),
         scores: r.scores.slice(), manual: false, fixes: (state.cur.fixes || []).slice(), auto: true,
         fantasy: fantasyList(state.cur.hands)};
       state.deals.push(d);
     }
   } else if (d.hands && handsSig(d.hands) !== sig){
-    const r = calculateDeal(state.cur.hands);
+    const r = calculateDeal(state.cur.hands, participants());
     d.hands = JSON.parse(JSON.stringify(state.cur.hands));
     d.scores = r.scores.slice();
     d.fantasy = fantasyList(state.cur.hands);
@@ -2381,7 +2419,7 @@ function syncAutoDeal(){
   // раунд засчитан: стол свободен под следующий раунд — руки очищаются сами
   state.cur.dealId = d.id;
   state.cur.dealClosed = true;
-  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
+  state.cur.hands = blankHands(); state.cur.active = participants()[0]; state.cur.line = 'top'; state.cur.fixes = [];
   save();
 }
 
@@ -2389,7 +2427,7 @@ function renderAllHands(){
   const box = $('all-hands');
   box.innerHTML = '';
   const evsUi = evalHandsForUi(state.cur.hands);
-  for (let i = 0; i < seats(); i++){
+  for (const i of participants()){
     const h = state.cur.hands[i];
     const ev = evsUi[i] || evalHand(h);
     const n = h.top.length + h.mid.length + h.bot.length;
@@ -2499,6 +2537,21 @@ function renderDupeNote(){
 }
 function renderDeal(){
   updatePhotoStage();
+  // Pineapple: игрок, не отмеченный в участниках серии, в этой серии не играет
+  const offRoster = gameNow() === 'pineapple' && who && who.type === 'player' && !isParticipant(who.idx);
+  if (offRoster){
+    $('deal-input').classList.add('hidden');
+    $('deal-all').classList.add('hidden');
+    let n = $('deal-out-note');
+    if (!n){ n = document.createElement('div'); n.id = 'deal-out-note'; n.className = 'panel'; $('deal-body').appendChild(n); }
+    n.innerHTML = '<h2>Вы вне этой серии</h2><p class="muted" style="margin:0">Формат Pineapple — в серии играют ' +
+      participants().map(i => '<b>' + escapeHtml(state.names[i] || ('Игрок ' + (i + 1))) + '</b>').join(', ') +
+      '. Чтобы участвовать, ведущий отмечает вас в списке участников на вкладке «Игроки» (до первой раздачи серии).</p>';
+    n.classList.remove('hidden');
+    return;
+  }
+  const outNote = $('deal-out-note');
+  if (outNote) outNote.classList.add('hidden');
   const allView = dealMode === 'all';
   $('deal-input').classList.toggle('hidden', allView);
   $('deal-all').classList.toggle('hidden', !allView);
@@ -2732,7 +2785,7 @@ function resultHandHtml(i){ return handCardHtml(i, shownHands()[i], null, shownH
 function dealHandsHtml(d){
   if (!Array.isArray(d.hands)) return '';
   const sc = d.scores || [];
-  const order = Array.from({length: seats()}, (_, i) => i)
+  const order = participants()
     .sort((a, b) => ((sc[b] || 0) - (sc[a] || 0)) || (a - b));
   let h = '';
   for (const i of order){
@@ -2743,7 +2796,7 @@ function dealHandsHtml(d){
     h += handCardHtml(i, hand, sc[i] == null ? null : sc[i], d.hands);
   }
   if (!h) return '';
-  const r = calculateDeal(d.hands);
+  const r = calculateDeal(d.hands, participants());
   return '<div class="ah-grid">' + h + '</div>' + pairRowsHtml(r.pairs);
 }
 /* блок «Кто с кем» — пары соперников со счётом и разбором (как в «Счёт сейчас») */
@@ -2761,14 +2814,15 @@ function pairRowsHtml(pairs){
   return h + '</div>';
 }
 /* накопленные очки по раздачам: cum[i] = [0, после 1-й, после 2-й, ...] */
-function seriesCum(deals, NS){
-  const cum = Array.from({length: NS}, () => [0]);
+function seriesCum(deals, NS, act){
+  const idx = Array.isArray(act) && act.length ? act : Array.from({length: NS}, (_, i) => i);
+  const cum = idx.map(() => [0]);
   const totals = Array(NS).fill(0);
   (deals || []).forEach(d => {
-    for (let i = 0; i < NS; i++){
+    idx.forEach((i, k) => {
       totals[i] += (d.scores && d.scores[i]) || 0;
-      cum[i].push(totals[i]);
-    }
+      cum[k].push(totals[i]);
+    });
   });
   return cum;
 }
@@ -2794,8 +2848,9 @@ function seriesSummaryHtml(){
     });
     sc.forEach((v, i) => { if (v === top) wins[i]++; });
   });
-  const places = totals.map(v => 1 + totals.filter(x => x > v).length);
-  const order = Array.from({length: NS}, (_, i) => i)
+  const actS = participants();
+  const places = totals.map((v, i) => actS.includes(i) ? 1 + actS.filter(k => totals[k] > v).length : null);
+  const order = actS.slice()
     .sort((a, b) => (places[a] - places[b]) || (totals[b] - totals[a]) || (a - b));
   let rows = '';
   for (const i of order){
@@ -2829,13 +2884,13 @@ function seriesSummaryHtml(){
     '<div class="sline"><b>Лучший раунд:</b> ' + bestLine + '</div>' +
     '<div class="sline"><b>Худший раунд:</b> ' + worstLine + '</div>' +
     (fastest ? '<div class="sline"><b>Темп:</b> быстрый раунд ' + fmtDur(fastest.ms) + ', долгий ' + fmtDur(slowest.ms) + '</div>' : '') +
-    '<div id="modal-series-chart" style="margin-top:14px">' + renderChart(seriesCum(deals, NS)) + '</div></div>';
+    '<div id="modal-series-chart" style="margin-top:14px">' + renderChart(seriesCum(deals, NS, actS), actS) + '</div></div>';
 }
 function showDealResult(autoScroll){
   const hands = shownHands();
-  const r = calculateDeal(hands);
+  const r = calculateDeal(hands, participants());
   // порядок показа — от победителя раунда к проигравшему (при равенстве — по месту за столом)
-  const order = Array.from({length: seats()}, (_, i) => i)
+  const order = participants()
     .sort((a, b) => (r.scores[b] - r.scores[a]) || (a - b));
   let handsHtml = '';
   for (const i of order) handsHtml += resultHandHtml(i);
@@ -2958,7 +3013,7 @@ const LINE_LABEL = {top: 'верх', mid: 'средняя', bot: 'нижняя'}
 const MEDALS = ['🥇', '🥈', '🥉', '4', '5', '6', '7', '8'];
 const medalFor = place => (place >= 1 && place <= 3) ? MEDALS[place - 1] : (place || '—');
 
-function buildSeriesRecord(deals, names, startedAt, id){
+function buildSeriesRecord(deals, names, startedAt, id, game, roster){
   const rec = {
     id: id || Date.now(),
     names: (names || state.names).slice(),
@@ -2969,9 +3024,15 @@ function buildSeriesRecord(deals, names, startedAt, id){
     totals: [],
     players: [],
     combos: {},
-    deals: []
+    deals: [],
+    game: game === 'pineapple' ? 'pineapple' : 'ofc',
+    roster: []
   };
   const N = rec.names.length;
+  const act = (Array.isArray(roster) && roster.length)
+    ? roster.filter(i => Number.isInteger(i) && i >= 0 && i < N)
+    : Array.from({length: N}, (_, i) => i);
+  rec.roster = act.slice();
   rec.totals = Array(N).fill(0);
   rec.players = Array.from({length: N}, () => ({rounds: 0, royal: 0, fouls: 0, best: null, wins: 0}));
   let prev = rec.startedAt || (deals.length ? deals[0].ts : null);
@@ -2981,12 +3042,14 @@ function buildSeriesRecord(deals, names, startedAt, id){
     rec.deals.push({ts: d.ts, scores: sc, fixes: (d.fixes || []).length});
     if (prev != null) rec.durationMs += Math.max(0, d.ts - prev);
     prev = d.ts;
-    sc.forEach((v, i) => {
+    act.forEach(i => {
+      const v = sc[i] || 0;
       rec.totals[i] += v;
       rec.players[i].rounds++;
       if (rec.players[i].best === null || v > rec.players[i].best) rec.players[i].best = v;
     });
     (d.hands || []).slice(0, N).map(evalHand).forEach((ev, i) => {
+      if (act.indexOf(i) < 0) return;
       if (!ev.complete) return;
       if (!ev.valid){ rec.players[i].fouls++; return; }
       rec.players[i].royal += ev.royal;
@@ -2998,8 +3061,8 @@ function buildSeriesRecord(deals, names, startedAt, id){
       });
     });
   });
-  const maximum = rec.totals.length ? Math.max(...rec.totals) : null;
-  const winners = maximum === null ? [] : rec.totals.map((v, i) => v === maximum ? i : -1).filter(i => i >= 0);
+  const maximum = act.length ? Math.max(...act.map(i => rec.totals[i] || 0)) : null;
+  const winners = maximum === null ? [] : act.filter(i => (rec.totals[i] || 0) === maximum);
   rec.winner = winners.length === 1 ? winners[0] : null;
   winners.forEach(i => { rec.players[i].wins = 1 / winners.length; });
   return rec;
@@ -3068,11 +3131,11 @@ function closeSeries(skipConfirm){
   const fallback = resultsText();
   const recipients = tgTargetValid() ? [tgTarget()] : [];
   ensureClosed();
-  const rec = buildSeriesRecord(deals, state.names, state.startedAt);
+  const rec = buildSeriesRecord(deals, state.names, state.startedAt, 0, gameNow(), participants());
   rec.no = state.closed.length + 1;
   state.closed.push(rec);
   state.deals = [];
-  state.cur.hands = blankHands(); state.cur.active = 0; state.cur.line = 'top'; state.cur.fixes = [];
+  state.cur.hands = blankHands(); state.cur.active = participants()[0]; state.cur.line = 'top'; state.cur.fixes = [];
   state.cur.dealId = 0; state.cur.dealClosed = false; state.cur.disputed = 0; state.cur.editingId = 0; calcShown = false;
   state.fiftyAlerted = [];
   state.startedAt = null;
@@ -3100,7 +3163,7 @@ $('btn-close-series').onclick = () => closeSeries();
 function statsScope(){
   ensureClosed();
   const list = state.closed.slice();
-  if (state.deals && state.deals.length) list.push(buildSeriesRecord(state.deals, state.names, state.startedAt, 'cur'));
+  if (state.deals && state.deals.length) list.push(buildSeriesRecord(state.deals, state.names, state.startedAt, 'cur', gameNow(), participants()));
   return list;
 }
 
@@ -3168,51 +3231,12 @@ async function loadRecogStats(){
     box.textContent = 'Статистика распознавания недоступна: ' + e.message;
   }
 }
-function renderStats(){
-  const box = $('stats-body');
-  if (!box) return;
-  const series = statsScope();
-  if (!series.length){
-    box.innerHTML = '<div class="panel"><h2>Статистика</h2><p class="muted" style="margin:0">' +
-      'Серий пока нет. Сыграйте серию и нажмите «Закрыть серию» в разделе «Игроки» — она уйдёт в архив статистики.</p></div>' +
-      recogStatsPanelHtml();
-    loadRecogStats();
-    return;
-  }
-  const names = state.names;
-  const N = Math.max(names.length, ...series.map(x => (x.totals || []).length || 0));
-  const nmFor = (x, i) => (x.names && x.names[i]) || ('Игрок ' + (i + 1));
-  const nm = i => names[i] || ('Игрок ' + (i + 1));
-  const closedCount = series.filter(x => x.id !== 'cur').length;
-  const roundsAll = series.reduce((a, x) => a + x.rounds, 0);
-  const durAll = series.reduce((a, x) => a + (x.durationMs || 0), 0);
-  let h = '';
-
-  // ── Серии
-  h += '<div class="panel"><h2>Серии</h2><p class="muted" style="margin-top:0">Закрытых серий: ' + closedCount +
-    (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
-    ' · время в игре: ' + fmtDur(durAll) + '</p>';
-  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">№</span></th><th><span class="thl">Дата</span></th><th><span class="thl">Время</span></th><th><span class="thl">Раундов</span></th>' +
-    '<th><span class="thl">Победитель</span></th>' + names.map((n, i) => '<th><span class="thl" style="color:' + COLORS[i] + '">' + escapeHtml(n) + '</span></th>').join('') + '</tr></thead><tbody>';
-  series.slice().reverse().forEach(x => {
-    const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
-    const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
-    h += '<tr' + (x.id === 'cur' ? ' class="cur-row"' : '') + '>' +
-      '<td>' + (x.id === 'cur' ? 'текущая' : (x.no || '')) + '</td>' +
-      '<td>' + dateStr + '</td>' +
-      '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
-      '<td>' + x.rounds + '</td>' +
-      '<td>' + (x.winner == null ? 'ничья' : '🥇 <span style="color:' + COLORS[x.winner] + '">' + escapeHtml(nmFor(x, x.winner)) + '</span> <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
-      x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
-      '</tr>';
-  });
-  h += '</tbody></table></div></div>';
-
-  // ── Игроки
+function statsPlayersHtml(series, N, nm, title){
   const agg = Array.from({length: N}, (_, i) => ({i, series: 0, rounds: 0, total: 0, royal: 0, fouls: 0, best: null, bs: null, wins: 0}));
   series.forEach(x => {
     for (let i = 0; i < N; i++){
       if (!(x.totals && i < x.totals.length)) continue;
+      if (Array.isArray(x.roster) && x.roster.length && x.roster.indexOf(i) < 0) continue;  // не участник серии
       const pl = (x.players && x.players[i]) || {};
       agg[i].series++;
       agg[i].rounds += pl.rounds || x.rounds;
@@ -3224,15 +3248,16 @@ function renderStats(){
       agg[i].wins += pl.wins || 0;
     }
   });
-  // ── Игроки (место — по победам в сериях, при равенстве по очкам)
+  // место — по победам в сериях, при равенстве по очкам
   const rankBy = (arr, cmp) => arr.map(a => 1 + arr.filter(b => cmp(b, a)).length);
   const fmtWins = w => Number.isInteger(w) ? String(w) : w.toFixed(1);
-  const ratedS = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
+  const ratedS = agg.filter(a => a.series > 0).sort((a, b) => (b.wins - a.wins) || (b.total - a.total));
   const serPlace = rankBy(ratedS, (b, a) => (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total));
-  h += '<div class="panel"><h2>Игроки</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
+  let h = '<div class="panel"><h2>' + escapeHtml(title) + '</h2><p class="muted" style="margin-top:0">Сортировка по победам в сериях (ничья делится между победителями), при равенстве — по очкам.</p>' +
     '<div class="tbl-wrap"><table class="stbl"><thead><tr>' +
     '<th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th><th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th><th><span class="thl">Очки</span></th><th><span class="thl">Лучшая серия</span></th><th><span class="thl">Победы в сериях</span></th>' +
     '<th><span class="thl">Лучший раунд</span></th><th><span class="thl">Роялти</span></th><th><span class="thl">Фолы</span></th></tr></thead><tbody>';
+  if (!ratedS.length) h += '<tr><td colspan="10" class="muted">Нет серий этого формата.</td></tr>';
   ratedS.forEach((a, k) => {
     h += '<tr><td class="place">' + medalFor(serPlace[k]) + '</td><td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
@@ -3244,9 +3269,9 @@ function renderStats(){
       '<td class="num">' + a.royal + '</td>' +
       '<td class="num">' + a.fouls + '</td></tr>';
   });
-  h += '</tbody></table></div></div>';
-
-  // ── Комбинации
+  return h + '</tbody></table></div></div>';
+}
+function statsCombosHtml(series, N, nm, title){
   const combos = {};
   series.forEach(x => Object.keys(x.combos || {}).forEach(k => {
     if (!combos[k]) combos[k] = Array(N).fill(0);
@@ -3257,8 +3282,8 @@ function renderStats(){
     return {k, arr, sum: arr.reduce((a, b) => a + b, 0)};
   }).filter(r => r.sum > 0).sort((a, b) => b.sum - a.sum);
   const grand = crows.reduce((a, r) => a + r.sum, 0) || 1;
-  h += '<div class="panel"><h2>Частые комбинации</h2><p class="muted" style="margin-top:0">' +
-    'Сколько раз у кого и в какой линии собиралась комбинация (по завершённым раздачам; фолы не учитываются как комбинации). <span class="badge uniq">уникальная</span> — комбинацию собирал только один игрок, <span class="badge once">1 раз</span> — встретилась единожды за всю статистику.</p>';
+  let h = '<div class="panel"><h2>' + escapeHtml(title) + '</h2><p class="muted" style="margin-top:0">' +
+    'Сколько раз у кого и в какой линии собиралась комбинация (по завершённым раздачам; фолы не учитываются как комбинации). <span class="badge uniq">уникальная</span> — комбинацию собирал только один игрок, <span class="badge once">1 раз</span> — встретилась единожды за всю статистику формата.</p>';
   if (!crows.length){
     h += '<p class="muted" style="margin:0">Пока нет завершённых раздач с картами.</p>';
   } else {
@@ -3278,7 +3303,57 @@ function renderStats(){
     });
     h += '</tbody></table></div>';
   }
-  h += '</div>';
+  return h + '</div>';
+}
+function renderStats(){
+  const box = $('stats-body');
+  if (!box) return;
+  const series = statsScope();
+  if (!series.length){
+    box.innerHTML = '<div class="panel"><h2>Статистика</h2><p class="muted" style="margin:0">' +
+      'Серий пока нет. Сыграйте серию и нажмите «Закрыть серию» в разделе «Игроки» — она уйдёт в архив статистики.</p></div>' +
+      recogStatsPanelHtml();
+    loadRecogStats();
+    return;
+  }
+  const names = state.names;
+  const N = Math.max(names.length, ...series.map(x => (x.totals || []).length || 0));
+  const nmFor = (x, i) => (x.names && x.names[i]) || ('Игрок ' + (i + 1));
+  const nm = i => names[i] || ('Игрок ' + (i + 1));
+  const gOf = x => (x.game === 'pineapple' ? 'pineapple' : 'ofc');
+  const closedCount = series.filter(x => x.id !== 'cur').length;
+  const roundsAll = series.reduce((a, x) => a + x.rounds, 0);
+  const durAll = series.reduce((a, x) => a + (x.durationMs || 0), 0);
+  let h = '';
+
+  // ── Серии (общий список, формат — колонкой)
+  h += '<div class="panel"><h2>Серии</h2><p class="muted" style="margin-top:0">Закрытых серий: ' + closedCount +
+    (series.some(x => x.id === 'cur') ? ' · + текущая' : '') + ' · раундов всего: ' + roundsAll +
+    ' · время в игре: ' + fmtDur(durAll) + '</p>';
+  h += '<div class="tbl-wrap"><table class="stbl"><thead><tr><th><span class="thl">№</span></th><th><span class="thl">Формат</span></th><th><span class="thl">Дата</span></th><th><span class="thl">Время</span></th><th><span class="thl">Раундов</span></th>' +
+    '<th><span class="thl">Победитель</span></th>' + names.map((n, i) => '<th><span class="thl" style="color:' + COLORS[i] + '">' + escapeHtml(n) + '</span></th>').join('') + '</tr></thead><tbody>';
+  series.slice().reverse().forEach(x => {
+    const dt = x.startedAt || (x.deals && x.deals[0] ? x.deals[0].ts : null);
+    const dateStr = dt ? new Date(dt).toLocaleDateString('ru-RU') : '—';
+    h += '<tr' + (x.id === 'cur' ? ' class="cur-row"' : '') + '>' +
+      '<td>' + (x.id === 'cur' ? 'текущая' : (x.no || '')) + '</td>' +
+      '<td>' + (gOf(x) === 'pineapple' ? '🍍 Ананас' : 'OFC') + '</td>' +
+      '<td>' + dateStr + '</td>' +
+      '<td>' + fmtDur(x.durationMs || 0) + '</td>' +
+      '<td>' + x.rounds + '</td>' +
+      '<td>' + (x.winner == null ? 'ничья' : '🥇 <span style="color:' + COLORS[x.winner] + '">' + escapeHtml(nmFor(x, x.winner)) + '</span> <b>' + ((x.totals[x.winner] || 0) > 0 ? '+' : '') + (x.totals[x.winner] || 0) + '</b>') + '</td>' +
+      x.totals.map(v => '<td class="num">' + (v > 0 ? '+' : '') + v + '</td>').join('') +
+      '</tr>';
+  });
+  h += '</tbody></table></div></div>';
+
+  // ── Игроки и комбинации — две отдельные таблицы по форматам: OFC и Pineapple
+  [['ofc', 'Игроки — OFC'], ['pineapple', 'Игроки — Pineapple «Ананас»']].forEach(([g, title]) => {
+    const sub = series.filter(x => gOf(x) === g);
+    if (!sub.length) return;
+    h += statsPlayersHtml(sub, N, nm, title);
+    h += statsCombosHtml(sub, N, nm, 'Частые комбинации — ' + (g === 'pineapple' ? 'Pineapple' : 'OFC'));
+  });
   h += recogStatsPanelHtml();
   box.innerHTML = h;
   loadRecogStats();
@@ -3288,6 +3363,7 @@ function renderSeries(){
   const deals = state.deals;
   $('series-count').textContent = deals.length ? ('раздач: ' + deals.length) : 'нет раздач';
   const NS = seats();
+  const actR = participants();
   const totals = Array(NS).fill(0), best = Array(NS).fill(null), worst = Array(NS).fill(null);
   const cum = Array.from({length: NS}, () => [0]);
   deals.forEach((d, idx) => {
@@ -3299,10 +3375,12 @@ function renderSeries(){
       if (worst[i] === null || s < worst[i]) worst[i] = s;
     }
   });
-  const places = deals.length ? totals.map(v => 1 + totals.filter(x => x > v).length) : Array(seats()).fill(null);
+  const places = deals.length
+    ? totals.map((v, i) => actR.includes(i) ? 1 + actR.filter(k => totals[k] > v).length : null)
+    : Array(seats()).fill(null);
   let t = '<thead><tr><th>Место</th><th>Игрок</th><th class="num">Очки</th><th class="num">Раздач</th></tr></thead><tbody>';
   // строки итогов — по медалькам (место, затем очки), а не в порядке посадки
-  const order = Array.from({length: seats()}, (_, i) => i).sort((a, b) => {
+  const order = actR.slice().sort((a, b) => {
     const pa = places[a] === null ? seats() + 1 : places[a];
     const pb = places[b] === null ? seats() + 1 : places[b];
     return (pa - pb) || (totals[b] - totals[a]) || (a - b);
@@ -3322,7 +3400,7 @@ function renderSeries(){
   const tt = dealTimings();
 
   // график
-  $('chart-box').innerHTML = renderChart(cum);
+  $('chart-box').innerHTML = renderChart(seriesCum(deals, NS, actR), actR);
 
   // список раздач
   const list = $('deals-list');
@@ -3336,10 +3414,12 @@ function renderSeries(){
     const row = el('div', 'deal-row');
     const rt0 = tt.rows[idx];
     const dateStr = (rt0 ? fmtClock(rt0.from) + ' → ' + fmtClock(d.ts) : fmtClock(d.ts));
-    const scArr = (d.scores || []).slice(0, seats());
+    const scArr = actR.map(i => ((d.scores && d.scores[i]) || 0));
     const topSc = scArr.length ? Math.max(...scArr) : null;
-    let scoresHtml = scArr.map((s, i) => (topSc !== null && s === topSc ? '🥇 ' : '') + '<span style="color:' + COLORS[i] + '">●</span> ' +
-      escapeHtml(state.names[i]) + ' <b class="' + (s > 0 ? 'pos' : s < 0 ? 'neg' : '') + '">' + (s > 0 ? '+' : '') + s + '</b>').join('&nbsp;&nbsp;');
+    let scoresHtml = actR.map((i, k) => { const s = scArr[k];
+      return (topSc !== null && s === topSc ? '🥇 ' : '') + '<span style="color:' + COLORS[i] + '">●</span> ' +
+        escapeHtml(state.names[i]) + ' <b class="' + (s > 0 ? 'pos' : s < 0 ? 'neg' : '') + '">' + (s > 0 ? '+' : '') + s + '</b>';
+    }).join('&nbsp;&nbsp;');
     const dHands = d.manual ? '' : dealHandsHtml(d);
     row.innerHTML = '<div class="grow"><div><b>Раздача ' + (idx + 1) + '</b> <span class="deal-meta">' + dateStr +
       ' · длилась ' + fmtDur(rt0 ? rt0.ms : 0) + (d.manual ? ' · ручной ввод' : '') +
@@ -3372,7 +3452,7 @@ function renderSeries(){
   });
 }
 
-function renderChart(cum){
+function renderChart(cum, act){
   const W = 640, H = 240, PL = 16, PR = 48, PT = 14, PB = 30;
   const n = cum[0].length;
   if (n < 2) return '<p class="muted" style="margin:0;">После двух раздач появится график.</p>';
@@ -3410,15 +3490,18 @@ function renderChart(cum){
   });
   const colors = CHART_COLORS;
   for (let p = 0; p < cum.length; p++){
+    const pi = (Array.isArray(act) && act.length && act[p] != null) ? act[p] : p;
+    const col = colors[pi % colors.length];
     const pts = cum[p].map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
-    svg += '<polyline fill="none" stroke="' + colors[p] + '" stroke-width="2.5" points="' + pts + '"/>';
+    svg += '<polyline fill="none" stroke="' + col + '" stroke-width="2.5" points="' + pts + '"/>';
     const lx = x(n - 1), ly = y(cum[p][n - 1]);
-    svg += '<circle cx="' + lx + '" cy="' + ly + '" r="3.5" fill="' + colors[p] + '"/>';
+    svg += '<circle cx="' + lx + '" cy="' + ly + '" r="3.5" fill="' + col + '"/>';
   }
   svg += '</svg>';
   let legend = '<div class="row" style="gap:12px; margin-top:6px; font-size:13px;">';
   for (let p = 0; p < cum.length; p++){
-    legend += '<span><b style="color:' + colors[p] + '">━</b> ' + escapeHtml(state.names[p] || ('Игрок ' + (p + 1))) + '</span>';
+    const pi = (Array.isArray(act) && act.length && act[p] != null) ? act[p] : p;
+    legend += '<span><b style="color:' + colors[pi] + '">━</b> ' + escapeHtml(state.names[pi] || ('Игрок ' + (pi + 1))) + '</span>';
   }
   legend += '</div>';
   return svg + legend;
@@ -3479,6 +3562,7 @@ function setSeats(n){
     try{ localStorage.removeItem(WHO_KEY); }catch(e){}
   }
   if (state.cur.active >= n) state.cur.active = 0;
+  normalizeState();
   save(); syncNamesToServer(); applyRole(); renderPlayers();
 }
 
@@ -3498,7 +3582,76 @@ function renderSeatsBlock(){
     : 'Сейчас ' + seats() + ' игрока — одна колода, карты в раздаче не повторяются.';
 }
 
+/* ── формат серии (OFC / Pineapple) и участники серии ── */
+function renderGameBlock(){
+  const box = $('game-edit');
+  if (!box) return;
+  const host = isHost();
+  const hasDeals = (state.deals || []).length > 0;
+  const canSwitch = host && !hasDeals;
+  box.innerHTML = '';
+  [['ofc', 'OFC (классический)'], ['pineapple', 'Pineapple «Ананас»']].forEach(([g, label]) => {
+    const b = el('button', 'btn small' + (gameNow() === g ? ' primary' : ''), label);
+    b.disabled = !canSwitch;
+    b.onclick = () => setGame(g);
+    box.appendChild(b);
+  });
+  const note = $('game-note');
+  if (note) note.textContent = !host
+    ? 'Формат меняет только ведущий. Сейчас: ' + GAME_LABEL[gameNow()] + '.'
+    : hasDeals ? 'В серии уже есть раздачи — формат фиксируется на серию. Закройте серию, чтобы сменить.'
+    : 'Сейчас: ' + GAME_LABEL[gameNow()] + '.';
+  const rb = $('roster-block');
+  if (!rb) return;
+  rb.classList.toggle('hidden', gameNow() !== 'pineapple');
+  if (gameNow() !== 'pineapple') return;
+  const act = participants();
+  const row = $('roster-edit');
+  row.innerHTML = '';
+  for (let i = 0; i < seats(); i++){
+    const on = act.indexOf(i) >= 0;
+    const b = el('button', 'btn small' + (on ? ' primary' : ''), (on ? '✓ ' : '') + (state.names[i] || ('Игрок ' + (i + 1))));
+    b.disabled = !canSwitch;
+    b.onclick = () => toggleRoster(i);
+    row.appendChild(b);
+  }
+  const rn = $('roster-note');
+  if (rn) rn.textContent = 'Отмечено ' + act.length + ' из ' + Math.min(seats(), MAX_PINEAPPLE) +
+    ' · в Pineapple до ' + MAX_PINEAPPLE + ' участников. Неотмеченные места в этой серии не играют и в счёт не попадают.';
+}
+function setGame(g){
+  if (!isHost()){ toast('Формат меняет только ведущий.'); return; }
+  g = g === 'pineapple' ? 'pineapple' : 'ofc';
+  if (g === gameNow()) return;
+  if ((state.deals || []).length){ toast('В серии уже есть раздачи — формат фиксируется на серию. Закройте серию, чтобы сменить.'); return; }
+  if (g === 'pineapple' && !confirm('Перейти на Pineapple «Ананас»? До 3 участников (17 карт на игрока). Участников можно выбрать в списке ниже.')) return;
+  state.game = g;
+  if (g === 'pineapple'){
+    state.roster = participants().slice(0, MAX_PINEAPPLE).sort((a, b) => a - b);
+  }
+  calcShown = false;
+  save(); renderAll(); renderGameBlock();
+  toast('Формат серии: ' + GAME_LABEL[g]);
+}
+function toggleRoster(i){
+  if (!isHost()){ toast('Участников меняет только ведущий.'); return; }
+  if ((state.deals || []).length){ toast('В серии уже есть раздачи — участники не меняются.'); return; }
+  const act = participants().slice();
+  const k = act.indexOf(i);
+  if (k >= 0){
+    if (act.length <= 2){ toast('В серии должно остаться хотя бы 2 участника.'); return; }
+    act.splice(k, 1);
+  } else {
+    if (act.length >= MAX_PINEAPPLE){ toast('В Pineapple максимум ' + MAX_PINEAPPLE + ' участника.'); return; }
+    act.push(i);
+  }
+  state.roster = act.sort((a, b) => a - b);
+  calcShown = false;
+  save(); renderAll(); renderGameBlock();
+}
+
 function renderPlayers(){
+  renderGameBlock();
   renderSeatsBlock();
   const box = $('names-edit');
   box.innerHTML = '';
