@@ -815,7 +815,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v150';
+const APP_VERSION = 'ofc-v151';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2766,7 +2766,9 @@ function closeModal(){ $('modal').classList.add('hidden'); $('modal-box').innerH
 $('modal').addEventListener('click', e => {
   if (e.target.id !== 'modal') return;
   // клик мимо окна результата = «Закрыть»: рубеж 50 очков тоже проверяем
-  if ($('modal-box').dataset.kind === 'result') closeResultModal(); else closeModal();
+  if ($('modal-box').dataset.kind === 'result') closeResultModal();
+  else if ($('modal-box').dataset.kind === 'photos') closeDealPhotos();
+  else closeModal();
 });
 
 /* ───────────────────────── рассчёт и сохранение раздачи ───────────────────────── */
@@ -2949,6 +2951,7 @@ function showDealResult(autoScroll){
       (state.host !== null ? ' — ведущий: ' + escapeHtml(state.names[state.host]) : '') + '.</p>') +
     '<div class="footer-bar">' +
       '<button class="btn" onclick="closeResultModal()">Закрыть</button>' +
+      '<button class="btn" id="btn-deal-photos">📷 Фото</button>' +
       (editable && who && who.type === 'player'
         ? (isH ? '<button class="btn warn" id="btn-fix-deal">Редактировать раунд</button>'
                : '<button class="btn warn" id="btn-edit-deal">Редактировать расклад</button>')
@@ -2957,6 +2960,8 @@ function showDealResult(autoScroll){
     '</div>'
   );
   $('modal-box').dataset.kind = 'result';
+  const pb = $('btn-deal-photos');
+  if (pb) pb.onclick = () => openResultPhotos();
   const db = $('btn-fix-deal') || $('btn-edit-deal');
   if (db) db.onclick = () => editDeal(editable.id);
   const ab = $('btn-accept-deal');
@@ -2977,6 +2982,69 @@ function showDealResult(autoScroll){
 }
 
 /* кнопки раздачи */
+/* ── фото раскладов (для спорных ситуаций) ── */
+let dpPrevResult = false;   // фото открыто из окна результата — вернём его при закрытии
+function dealPhotoWindow(idx){
+  const deals = state.deals || [];
+  const d = deals[idx];
+  if (!d) return null;
+  const tt = dealTimings();
+  const rt = tt.rows[idx] || {from: d.ts, to: d.ts};
+  let from = rt.from, to = d.ts;
+  if (!(from < to)) from = to - 3600;   // первая раздача: начало неизвестно
+  return [Math.floor(from - 60), Math.floor(to + 60)];
+}
+
+function closeDealPhotos(){
+  const back = dpPrevResult;
+  dpPrevResult = false;
+  closeModal();
+  if (back) showDealResult(false);
+}
+
+function openDealPhotosRange(from, to, title, fromResult){
+  fetch('/api/deal-photos?from=' + from + '&to=' + to, {cache: 'no-store'})
+    .then(r => r.json())
+    .then(res => {
+      const photos = (res && res.photos) || [];
+      if (!photos.length){ toast('Фото этой раздачи не сохранилось'); return; }
+      const tabs = photos.map((p, k) => {
+        const nm = state.names[p.slot] || ('Игрок ' + (p.slot + 1));
+        return '<button class="btn dp-tab" data-k="' + k + '" style="border-color:' + COLORS[p.slot] + ';color:' + COLORS[p.slot] + '">' +
+          escapeHtml(nm) + '</button>';
+      }).join('');
+      dpPrevResult = !!fromResult;
+      openModal(
+        '<h2>Фото ' + title + '</h2>' +
+        '<div id="dp-tabs" style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin:0 0 10px;">' + tabs + '</div>' +
+        '<div style="text-align:center;"><img id="dp-img" style="max-width:100%; border-radius:12px; display:block; margin:0 auto;" alt="фото расклада"></div>' +
+        '<p class="muted" style="text-align:center; margin:10px 0 0;">Снимок того, как расклад лежал на столе при распознавании.</p>' +
+        '<div class="footer-bar"><button class="btn" onclick="closeDealPhotos()">Закрыть</button></div>');
+      $('modal-box').dataset.kind = 'photos';
+      const pick = k => {
+        $('dp-img').src = '/api/deal-photo?id=' + encodeURIComponent(photos[k].file);
+        document.querySelectorAll('#dp-tabs .dp-tab').forEach(b => b.classList.toggle('primary', b.dataset.k === String(k)));
+      };
+      document.querySelectorAll('#dp-tabs .dp-tab').forEach(b => b.onclick = () => pick(b.dataset.k));
+      pick(0);
+    })
+    .catch(() => toast('Не удалось получить фото'));
+}
+
+function openDealPhotos(idx, fromResult){
+  const w = dealPhotoWindow(idx);
+  if (!w){ toast('Раздача не найдена'); return; }
+  openDealPhotosRange(w[0], w[1], 'раздачи ' + (idx + 1), fromResult);
+}
+
+function openResultPhotos(){
+  const deals = state.deals || [];
+  const idx = deals.findIndex(x => x.id === state.cur.dealId);
+  if (idx >= 0){ openDealPhotos(idx, true); return; }
+  const now = Math.floor(Date.now() / 1000);
+  openDealPhotosRange(now - 3600, now + 60, 'текущего раунда', true);
+}
+
 /* ───────────────────────── серия ───────────────────────── */
 function fmtDur(ms){
   ms = Math.max(0, ms || 0);
@@ -3579,6 +3647,14 @@ function renderSeries(){
         hb.textContent = box.classList.toggle('hidden') ? 'Расклады' : 'Свернуть';
       };
       row.appendChild(hb);
+    }
+    if (!d.manual){
+      const pb = el('button', 'btn', '📷');
+      pb.title = 'Фото раскладов этой раздачи';
+      pb.setAttribute('aria-label', 'Фото раскладов');
+      pb.style.cssText = 'padding:0 10px; height:44px;';
+      pb.onclick = () => openDealPhotos(idx);
+      row.appendChild(pb);
     }
     row.appendChild(del);
     list.appendChild(row);

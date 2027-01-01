@@ -226,6 +226,8 @@ def _recognize_job_run(job, raw, taken, alt, dev, t0, ip):
             LAST_PHOTOS['p:%d' % item['slot']] = item
         if dev.get('id'):
             LAST_PHOTOS['d:%s' % dev['id']] = item
+        # последнее фото расклада — в кольцо для разбора спорных ситуаций
+        save_deal_photo(raw, item['slot'], res)
     _save_problem_photo(raw, res, 'recognize', alt)
     log_event({'event': 'recognize', 'ip': ip, 'bytes': len(raw),
                'path': res.get('path'), 'tries': res.get('tries'), 'escalated': res.get('escalated'),
@@ -313,6 +315,120 @@ def _save_problem_photo(raw, res=None, kind='recognize', alt=None):
         return base + '.jpg'
     except Exception as e:
         log_event({'event': 'problem_save_error', 'error': '%s: %s' % (type(e).__name__, e)})
+        return None
+
+
+# ── Последние фото раскладов (для разбора спорных ситуаций) ─────────────────────
+# Владелец (01.01.2027): «сохраняй последние фото раскладов, для спорных ситуаций».
+# Каждое распознанное фото кладётся в PIC_DIR кольцом (PIC_MAX последних, старше
+# PIC_TTL удаляются); index.json — время, место, распознанные карты, предупреждения.
+# Клиент показывает фото из списка раздач («Серия») и из окна результата раунда.
+PIC_DIR = os.environ.get('OFC_PHOTO_DIR') or os.path.join(STATE_DIR, 'ofc-last-photos')
+PIC_MAX = 80
+PIC_TTL = 14 * 86400
+PIC_LOCK = threading.Lock()
+
+
+def _pic_index():
+    try:
+        with open(os.path.join(PIC_DIR, 'index.json'), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def _pic_write_index(items):
+    p = os.path.join(PIC_DIR, 'index.json')
+    tmp = p + '.new'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(items, f, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
+def _pic_cards(res):
+    try:
+        return [c for p in (res.get('players') or [])
+                for line in ('top', 'mid', 'bot') for c in (p.get(line) or [])]
+    except Exception:
+        return []
+
+
+def save_deal_photo(raw, slot, res=None):
+    """Сохранить фото расклада в кольцо PIC_DIR. Возвращает имя файла или None."""
+    if not raw:
+        return None
+    try:
+        with PIC_LOCK:
+            os.makedirs(PIC_DIR, exist_ok=True)
+            ts = time.time()
+            s = slot if isinstance(slot, int) and not isinstance(slot, bool) else None
+            base = time.strftime('%Y%m%d-%H%M%S', time.localtime(ts)) + '-%03d' % int((ts % 1) * 1000)
+            name = base + ('-s%d' % s if s is not None else '-sx') + '.jpg'
+            k = 2
+            while os.path.exists(os.path.join(PIC_DIR, name)):   # имя уникально (бывает в одну мс)
+                name = base + ('-s%d' % s if s is not None else '-sx') + '-%d.jpg' % k
+                k += 1
+            with open(os.path.join(PIC_DIR, name), 'wb') as f:
+                f.write(raw)
+            items = _pic_index()
+            items.append({'file': name, 'ts': round(ts, 3), 'slot': s,
+                          'cards': _pic_cards(res or {}),
+                          'warnings': list((res or {}).get('warnings') or [])[:4],
+                          'seconds': (res or {}).get('seconds')})
+            keep, drop = [], []
+            for it in items:
+                (drop if ts - it.get('ts', 0) > PIC_TTL else keep).append(it)
+            if len(keep) > PIC_MAX:
+                drop += keep[:-PIC_MAX]
+                keep = keep[-PIC_MAX:]
+            for it in drop:
+                try:
+                    os.remove(os.path.join(PIC_DIR, os.path.basename(it.get('file') or '')))
+                except OSError:
+                    pass
+            _pic_write_index(keep)
+            return name
+    except Exception as e:
+        try:
+            log_event({'event': 'photo_save_error', 'error': '%s: %s' % (type(e).__name__, e)})
+        except Exception:
+            pass
+        return None
+
+
+def find_deal_photos(frm=None, to=None):
+    """Фото раскладов в окне [frm, to] по местам: [{slot, ts, file}] — последнее на слот."""
+    out = {}
+    with PIC_LOCK:
+        items = _pic_index()
+    for it in items:
+        s = it.get('slot')
+        if s is None:
+            continue
+        t = it.get('ts', 0)
+        if frm is not None and t < frm:
+            continue
+        if to is not None and t > to:
+            continue
+        if s not in out or t > out[s]['ts']:
+            out[s] = {'slot': s, 'ts': t, 'file': it.get('file')}
+    return [out[k] for k in sorted(out)]
+
+
+def deal_photo_bytes(fname):
+    """Байты сохранённого фото по имени из index.json (иначе None)."""
+    fname = os.path.basename(fname or '')
+    if not fname or not fname.endswith('.jpg'):
+        return None
+    with PIC_LOCK:
+        if not any(it.get('file') == fname for it in _pic_index()):
+            return None
+    p = os.path.join(PIC_DIR, fname)
+    try:
+        with open(p, 'rb') as f:
+            return f.read()
+    except OSError:
         return None
 
 
@@ -2762,6 +2878,36 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(code, err)
                 return
             self._send(200, {'ok': True, 'devices': public_devices(), 'me': dev.get('id')})
+        elif self.path.startswith('/api/deal-photos'):
+            # список фото раскладов в окне [from, to] (для спорной ситуации)
+            dev, code, err = auth(self)
+            if dev is None:
+                self._send(code, err)
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            def _num(k):
+                try:
+                    return float((q.get(k) or [''])[0])
+                except ValueError:
+                    return None
+            self._send(200, {'ok': True, 'photos': find_deal_photos(_num('from'), _num('to'))})
+        elif self.path.startswith('/api/deal-photo'):
+            # само фото (jpeg) по id из index.json
+            dev, code, err = auth(self)
+            if dev is None:
+                self._send(code, err)
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            data = deal_photo_bytes((q.get('id') or [''])[0])
+            if not data:
+                self._send(404, {'ok': False, 'error': 'фото не найдено (хранятся последние)'})
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/jpeg')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'private, max-age=3600')
+            self.end_headers()
+            self.wfile.write(data)
         elif self.path.startswith('/api/state'):
             dev, code, err = auth(self)
             if dev is None:
@@ -3255,6 +3401,7 @@ class Handler(BaseHTTPRequestHandler):
                 LAST_PHOTOS['p:%d' % item['slot']] = item
             if dev.get('id'):
                 LAST_PHOTOS['d:%s' % dev['id']] = item
+            save_deal_photo(raw, item['slot'], res)
         log_event({'event': 'recognize', 'ip': self.client_address[0], 'bytes': len(raw),
                    'path': res.get('path'), 'tries': res.get('tries'), 'escalated': res.get('escalated'),
                    'players': len(res.get('players') or []),
