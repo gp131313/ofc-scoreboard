@@ -814,7 +814,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v147';
+const APP_VERSION = 'ofc-v148';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1777,8 +1777,9 @@ function ascCards(arr){ return (arr || []).slice().sort((a, b) => {
   if (!a || a === '??' || !b || b === '??') return 0;
   return (cRankNum(a) - cRankNum(b)) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
 }); }
-// порядок показа карт в линиях расклада: по личной настройке переключателя «2 → A» (ofc.rcorder), иначе A → 2
-function orderCards(arr){ return rcOrder === 'asc' ? ascCards(arr) : sortCards(arr); }
+// порядок показа карт в линиях расклада: «2 → A» (личная настройка переключателя, ofc.rcorder) — по возрастанию,
+// иначе «как на фото» — порядок хранения, т.е. как карты лежат на столе (не сортируем: иначе расклад зеркалится)
+function orderCards(arr){ return rcOrder === 'asc' ? ascCards(arr) : (arr || []).slice(); }
 
 /* ───────────────────────── рендер: раздача ───────────────────────── */
 function activeHand(){ return state.cur.hands[state.cur.active]; }
