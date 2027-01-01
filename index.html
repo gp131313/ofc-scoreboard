@@ -392,6 +392,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 .ah-line{display:flex; align-items:center; gap:3px; flex-wrap:wrap; min-height:26px; margin-bottom:3px;}
 .ah-line .rlab{width:38px; flex:0 0 auto; font-size:9px; text-transform:uppercase; color:var(--dim); letter-spacing:.2px;}
 .ah-line .card.inline{min-width:0; flex:1 1 34px; width:auto; height:auto; aspect-ratio:42/58; max-width:42px;}
+.ah-line .slot-empty{min-width:0; flex:1 1 34px; width:auto; height:auto; aspect-ratio:42/58; max-width:42px; font-size:17px; font-weight:800; padding:0;}
 .recog-card.mine{border-color:var(--accent); box-shadow:0 0 0 2px rgba(79,156,249,.5);}
 .mine-tag{font-size:11px; color:var(--accent); margin-left:6px;}
 .recog-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:8px;}
@@ -433,6 +434,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   .card .cr{font-size:12px;} .card .cs{font-size:9.5px;} .card .cm{font-size:1.7em; opacity:.3;}
   .slot-empty{width:40px; height:56px;}
   .ah-line .card.inline{max-width:36px;}
+  .ah-line .slot-empty{max-width:36px; font-size:15px;}
   .card.inline .cr{font-size:18px;} .card.inline .cs{font-size:17px;}
   .ah-line .rlab{width:46px; font-size:8.5px;}
   .stbl{font-size:13px;}
@@ -815,7 +817,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v152';
+const APP_VERSION = 'ofc-v153';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -1460,9 +1462,14 @@ async function pushState(){
       // Раньше сверяли с lastPushedHand (рука из неудавшегося пуша) — при гонке она
       // никогда не совпадала с серверной, и набранный расклад пропадал (29.12, Мила).
       const srvHands = ((d.state || {}).cur || {}).hands || [];
+      // Раунд на сервере уже засчитан и стол очищен: моя рука в этом снимке — хвост
+      // прошлого раунда (устройство не успело получить автозакрытие). Возвращать её
+      // на стол нельзя — иначе прошлый расклад всплывает как «новый раунд».
+      const srvSettled = ((d.state || {}).cur || {}).dealClosed === true;
       applyRemote(d.rev, d.state);
       let kept = 0;
       for (let k = 0; k < mineHands.length; k++){
+        if (srvSettled) continue;
         const sigMine = JSON.stringify(mineHands[k] || null);
         if (sigMine === JSON.stringify(baseHands[k] || null)) continue;   // эту руку мы не меняли
         if (sigMine === JSON.stringify(srvHands[k] || null)) continue;    // уже дошла до сервера
@@ -1472,8 +1479,9 @@ async function pushState(){
         }
       }
       if (kept) toast('Ваш расклад сохранён — отправляю на сервер ещё раз');
+      else if (srvSettled) toast('Раунд уже засчитан — стол свободен для следующего.');
       saveLocal(); renderAll();
-      schedulePush();
+      if (kept || !srvSettled) schedulePush();
     } else if (d.ok){
       pendingPush = false;
       remoteRev = d.rev;
@@ -2323,7 +2331,7 @@ function updateConfirmHint(){
   }
   if (state.cur.dealClosed && state.deals.some(d => d.id === state.cur.dealId)){
     const d = dealEditable();
-    box.innerHTML = '<span class="badge ok">раунд засчитан ✓</span> — выложите расклады следующей раздачи или поправьте этот.' +
+    box.innerHTML = '<span class="badge ok">раунд засчитан ✓</span> — выложите расклады следующей раздачи (тапните «+» в своём раскладе) или поправьте этот.' +
       (calcShown ? ' <button class="btn small" id="btn-reopen-calc">Показать итоги</button>' : '') +
       (d && who && who.type === 'player' ? ' <button class="btn small" id="btn-edit-deal-hint">' +
         (isHost() ? 'Редактировать раунд' : 'Редактировать расклад') + '</button>' : '');
@@ -2498,6 +2506,29 @@ function renderAllHands(){
         };
         row.appendChild(b);
       });
+      // пустые слоты — тоже кнопки: свой расклад можно выложить отсюда же (тап → масть → ранг)
+      if (canEdit(i)){
+        const maxLen = ln === 'top' ? 3 : 5;
+        for (let k = h[ln].length; k < maxLen; k++){
+          const se = el('button', 'slot-empty', '+');
+          se.title = 'Добавить карту';
+          se.onclick = (e) => {
+            e.stopPropagation();
+            state.cur.active = i;
+            state.cur.line = ln;
+            pickCard(null, (nc) => {
+              const H = state.cur.hands[i];
+              if (!H || !H[ln]) return;
+              H[ln].push(nc);
+              handsChanged();
+              pushFix({ target: i, line: ln, card: nc, action: 'add' });
+              save(); renderDeal();
+              toast('Добавлено: ' + cardText(nc));
+            }, null, 'Новая карта · ' + lineWord(ln));
+          };
+          row.appendChild(se);
+        }
+      }
       if (le.name){
         let txt = le.name + (le.kickNote ? ' · ' + le.kickNote : '');
         if (le.royal && (le.complete ? ev.valid : true)) txt += le.complete ? ' · ' + le.royal : ' · ≈' + le.royal;
