@@ -2575,11 +2575,30 @@ def shared_state_post(body, dev):
             # Начало нового раунда любым игроком: после автозакрытия первый, кто выложил карту,
             # снимает засчитанный раунд со стола (dealClosed=true -> false, dealId -> 0).
             # Разрешаем только если у этого игрока в руке появились карты.
-            if ((cur_state.get('cur') or {}).get('dealClosed') is True
-                    and new_cur.get('dealClosed') is False
-                    and not (new_cur.get('dealId') or 0) and not new_cur.get('editingId')):
-                wh0 = new_hands[who] if who < len(new_hands) else None
-                if isinstance(wh0, dict) and (wh0.get('top') or wh0.get('mid') or wh0.get('bot')):
+            # Питфол (01.01.2027): у отставшего устройства в localStorage остаётся его рука
+            # ТОЛЬКО ЧТО засчитанного раунда, и оно присылает снимок с dealClosed=false
+            # (гонка после 409) — без проверки это снова выкладывало старый расклад на стол
+            # и снимало автозакрытие («при старте раунда появился чужой расклад»).
+            if ((cur_state.get('cur') or {}).get('dealClosed') is True):
+                wh0_all = new_hands[who] if who < len(new_hands) else None
+                has_cards = isinstance(wh0_all, dict) and bool(wh0_all.get('top') or wh0_all.get('mid') or wh0_all.get('bot'))
+                if has_cards and new_cur.get('dealClosed') is True:
+                    # при засчитанном раунде стол пуст — непустая рука это хвост прошлого раунда
+                    return 403, {'ok': False, 'error': 'раунд уже засчитан — стол очищен',
+                                 'rev': cur['rev'], 'state': cur_state}
+                if (has_cards and new_cur.get('dealClosed') is False
+                        and not (new_cur.get('dealId') or 0) and not new_cur.get('editingId')):
+                    # рука совпала с рукой этого игрока в засчитанной записи -> это не новый раунд
+                    closed_id = (cur_state.get('cur') or {}).get('dealId') or 0
+                    old_hand = None
+                    for dd in (cur_state.get('deals') or []):
+                        if isinstance(dd, dict) and dd.get('id') == closed_id and isinstance(dd.get('hands'), list):
+                            if who < len(dd['hands']):
+                                old_hand = dd['hands'][who]
+                            break
+                    if old_hand is not None and _hand_sig(old_hand) == _hand_sig(wh0_all):
+                        return 403, {'ok': False, 'error': 'раунд уже засчитан — стол очищен',
+                                     'rev': cur['rev'], 'state': cur_state}
                     exp_cur['dealClosed'] = False
                     exp_cur['dealId'] = 0
             # Правка засчитанного раунда: не-ведущий может обновить ТОЛЬКО запись с id=cur.editingId

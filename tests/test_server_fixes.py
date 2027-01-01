@@ -130,6 +130,52 @@ for i in range(40):
 st, d = req('POST', '/api/pin', None, {'pin': '0000'}, ip='10.0.1.1')
 check('T12 глобальная пауза после 40', st == 403 and d.get('wait', 0) > 0, (st, d))
 
+# T13: хвост засчитанного раунда не должен всплывать на столе.
+# Устройство отставшего игрока присылает снимок с dealClosed=false и своей рукой
+# ТОЛЬКО ЧТО засчитанного раунда (гонка после 409) — сервер обязан отказать.
+OLD_HANDS = [
+    {'top': ['2s', '3s', '4s'], 'mid': ['5s', '6s', '7s', '8s', '9s'], 'bot': ['Ts', 'Js', 'Qs', 'Ks', 'As']},
+    {'top': ['2h', '3h', '4h'], 'mid': ['5h', '6h', '7h', '8h', '9h'], 'bot': ['Th', 'Jh', 'Qh', 'Kh', 'Ah']},
+    {'top': ['2d', '3d', '4d'], 'mid': ['5d', '6d', '7d', '8d', '9d'], 'bot': ['Td', 'Jd', 'Qd', 'Kd', 'Ad']},
+    {'top': ['2c', '3c', '4c'], 'mid': ['5c', '6c', '7c', '8c', '9c'], 'bot': ['Tc', 'Jc', 'Qc', 'Kc', 'Ac']},
+]
+st, d = req('GET', '/api/state', 'tok0')
+rev = d['rev']
+s13 = json.loads(json.dumps(d['state']))
+s13['deals'] = [{'id': 555, 'hands': json.loads(json.dumps(OLD_HANDS)), 'scores': [0, 0, 0, 0],
+                 'manual': False, 'fixes': []}]
+s13['cur']['hands'] = [dict(blank) for _ in range(4)]
+s13['cur']['dealClosed'] = True; s13['cur']['dealId'] = 555; s13['cur']['editingId'] = 0
+st, d = req('POST', '/api/state', 'tok0', {'rev': rev, 'state': s13})
+check('T13a ведущий: раунд 555 засчитан, стол пуст -> 200', st == 200, (st, d))
+rev = d['rev']
+# игрок 1 присылает свою руку из записи 555 как «новый раунд»
+s13b = json.loads(json.dumps(s13))
+s13b['cur']['dealClosed'] = False; s13b['cur']['dealId'] = 0
+s13b['cur']['hands'][1] = json.loads(json.dumps(OLD_HANDS[1]))
+st, d = req('POST', '/api/state', 'tok1', {'rev': rev, 'state': s13b})
+check('T13b старый расклад как новый раунд -> 403', st == 403, (st, d))
+st, d = req('GET', '/api/state', 'tok1')
+check('T13c стол всё ещё пуст, раунд засчитан',
+      d['state']['cur']['dealClosed'] is True and all(
+          not (h.get('top') or h.get('mid') or h.get('bot')) for h in d['state']['cur']['hands']), d['state']['cur'])
+# с засчитанным раундом непустая рука запрещена и без снятия dealClosed
+s13c = json.loads(json.dumps(d['state']))
+s13c['cur']['hands'][1] = {'top': ['9c'], 'mid': [], 'bot': []}
+st, d = req('POST', '/api/state', 'tok1', {'rev': d['rev'], 'state': s13c})
+check('T13d непустая рука при dealClosed=true -> 403', st == 403, (st, d))
+# настоящее начало нового раунда (рука не из записи) — как и раньше
+s13d = json.loads(json.dumps(d['state']))
+s13d['cur']['dealClosed'] = False; s13d['cur']['dealId'] = 0
+s13d['cur']['hands'][1] = {'top': ['9c'], 'mid': [], 'bot': []}
+st, d = req('POST', '/api/state', 'tok1', {'rev': d['rev'], 'state': s13d})
+check('T13e новый раунд (новая карта) -> 200, dealClosed=false',
+      st == 200, (st, d))
+st, d = req('GET', '/api/state', 'tok1')
+check('T13f новый раунд на сервере: dealClosed=false, dealId=0, рука на месте',
+      d['state']['cur']['dealClosed'] is False and d['state']['cur']['dealId'] == 0
+      and d['state']['cur']['hands'][1]['top'] == ['9c'], d['state']['cur'])
+
 proc.terminate()
 try: proc.wait(timeout=5)
 except Exception: proc.kill()
