@@ -815,7 +815,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v151';
+const APP_VERSION = 'ofc-v152';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2988,9 +2988,11 @@ function dealPhotoWindow(idx){
   const deals = state.deals || [];
   const d = deals[idx];
   if (!d) return null;
+  // ts раздачи — в миллисекундах (Date.now()), а фото на сервере — в секундах
+  const sec = t => (t > 1e11 ? t / 1000 : t);
   const tt = dealTimings();
   const rt = tt.rows[idx] || {from: d.ts, to: d.ts};
-  let from = rt.from, to = d.ts;
+  let from = sec(rt.from), to = sec(d.ts);
   if (!(from < to)) from = to - 3600;   // первая раздача: начало неизвестно
   return [Math.floor(from - 60), Math.floor(to + 60)];
 }
