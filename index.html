@@ -149,9 +149,15 @@ button{font-family:inherit;}
 .photo-main:active{background:rgba(255,255,255,.12);}
 .photo-manual{display:block;}
 .photo-stage.up .photo-manual{display:none;}
+.photo-stage.up .photo-main{padding-right:50px;}   /* место под шестерёнку настроек */
 /* кнопки под сценой съёмки: фонарик и отмена повторной съёмки */
 .photo-actions{display:none; gap:10px; justify-content:center; align-items:center; width:100%;}
 .photo-hint{margin:0; padding:0 10px; max-width:560px; font-size:12.5px; line-height:1.35; color:#8f9bb0; text-align:center;}
+/* шестерёнка настроек съёмки — в правом верхнем углу сцены */
+.cam-set-btn{position:absolute; top:8px; right:8px; z-index:6; width:36px; height:36px; padding:0; border-radius:50%;
+  border:1px solid rgba(255,255,255,.26); background:rgba(10,14,22,.55); color:#cfd6e4; font-size:19px; line-height:1;
+  display:flex; align-items:center; justify-content:center; cursor:pointer; -webkit-tap-highlight-color:transparent;}
+.cam-set-btn:active{background:rgba(255,255,255,.16);}
 .photo-stage.live .photo-actions{display:flex;}
 .photo-stage.shoot .photo-manual{display:none;}
 .photo-stage:not(.shoot) #stage-cancel{display:none;}
@@ -463,13 +469,14 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
   <!-- РАЗДАЧА -->
   <section id="view-deal">
     <div class="photo-stage big" id="photo-stage">
-      <button class="btn photo-main" id="btn-photo"><video class="photo-cam" id="stage-video" autoplay playsinline muted></video><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub sub-grad">Наведи на расклады и нажми — сниму и распознаю</span><span class="photo-sub live-only" id="stage-state">Нажмите — сниму расклады и распознаю</span></button>
+      <button class="btn photo-main" id="btn-photo"><video class="photo-cam" id="stage-video" autoplay playsinline muted></video><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h3l1.5-2h9L18 8h3v12H3z"/><circle cx="12" cy="14" r="3.4"/></svg><span class="photo-label">Сфотографировать стол</span><span class="photo-sub sub-grad" id="stage-sub">Наведи на расклады и нажми — сниму и распознаю</span><span class="photo-sub live-only" id="stage-state">Нажмите — сниму расклады и распознаю</span></button>
       <p class="photo-hint" id="photo-hint">Снимайте сверху и ровно, свет без блика, карты в один слой, рамка — от края до края.</p>
       <button class="btn small photo-manual" id="btn-photo-manual">или ввести карты вручную</button>
       <div class="photo-actions" id="photo-actions">
         <button class="btn small" id="stage-torch" style="display:none">Свет</button>
         <button class="btn small" id="stage-cancel">Отмена</button>
       </div>
+      <button class="cam-set-btn" id="cam-settings-btn" aria-label="Настройки съёмки" title="Настройки съёмки">⚙</button>
     </div>
     <div id="fix-log"></div>
     <div id="fantasy-note"></div>
@@ -747,6 +754,7 @@ select.recog-sel{background:#0d1219; border:1px solid var(--line); color:var(--t
 
       <h3>Как снимать</h3>
       <ul>
+        <li>Шестерёнка в углу сцены съёмки — настройки устройства: снимать камерой в приложении (снимок не попадает в галерею) или системной камерой телефона (снимок останется в галерее); там же вспышка — включать ли её сразу при съёмке в приложении.</li>
         <li>Сверху и ровно — без сильного наклона и перспективы.</li>
         <li>Свет рассеянный, без блика на картах: блик съедает и ранг, и масть.</li>
         <li>Карты в один слой, без веера и нахлёстов; ряд ровный.</li>
@@ -806,7 +814,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v146';
+const APP_VERSION = 'ofc-v147';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -2498,12 +2506,14 @@ function updatePhotoStage(){
   stage.classList.toggle('up', up);
   stage.classList.toggle('big', !up);
   stage.classList.toggle('shoot', !!shootMode);
-  if (up) stageCamStop(); else stageCamStart();
+  updateStageLabels();
+  if (up || camPrefs.mode === 'sys') stageCamStop(); else stageCamStart();
 }
 
 /* Один интерфейс съёмки на всё приложение — большая сцена на главном экране.
    Повторная съёмка (карты уже есть) временно разворачивает её же: shootMode=true. */
 function startShoot(){
+  if (camPrefs.mode === 'sys'){ openSystemCamera(); return; }
   if (!camAvailable()){ openHttpPhotoHint(); return; }
   if (document.hidden) return;
   if (currentView !== 'deal') switchView('deal');
@@ -4799,6 +4809,77 @@ function openFallbackPhoto(err){
    видно живую картинку, снимок — только по нажатию кнопки. */
 var stageStream = null, stageBusy = false, stageStarting = false, shootMode = false;
 
+/* Настройки съёмки на этом устройстве (шестерёнка у сцены): способ съёмки и вспышка.
+   mode: 'app' — живая камера в приложении (снимок не попадает в галерею),
+         'sys' — системная камера телефона (снимок остаётся в галерее).
+   torch: включать ли вспышку при старте камеры в приложении. */
+var CAM_PREFS_KEY = 'ofc.cam';
+var camPrefs = { mode: 'app', torch: false };
+var camTorchCaps = null;   // поддерживает ли камера вспышку (null — ещё не знаем)
+try {
+  const o = JSON.parse(localStorage.getItem(CAM_PREFS_KEY) || 'null');
+  if (o && (o.mode === 'app' || o.mode === 'sys')) camPrefs.mode = o.mode;
+  if (o && typeof o.torch === 'boolean') camPrefs.torch = o.torch;
+} catch (e) {}
+function camPrefsSave(){
+  try{ localStorage.setItem(CAM_PREFS_KEY, JSON.stringify(camPrefs)); }catch(e){}
+}
+function updateStageLabels(){
+  const sub = $('stage-sub');
+  if (sub) sub.textContent = camPrefs.mode === 'sys'
+    ? 'Откроется камера телефона — снимок сохранится в галерею'
+    : 'Наведи на расклады и нажми — сниму и распознаю';
+  const hint = $('photo-hint');
+  if (hint) hint.textContent = camPrefs.mode === 'sys'
+    ? 'Нажмите — откроется камера телефона. Снимайте сверху и ровно, свет без блика, карты в один слой.'
+    : 'Снимайте сверху и ровно, свет без блика, карты в один слой, рамка — от края до края.';
+}
+function camSettingsHtml(){
+  const m = camPrefs.mode === 'sys' ? 'sys' : 'app';
+  const note = m === 'sys'
+    ? 'Системная камера — приложение камеры телефона: снимок сохранится в галерею. Вспышкой управляет сама камера.'
+    : 'Живая камера прямо в приложении: снимок не попадает в галерею.' +
+      (camTorchCaps === false ? ' Эта камера вспышку не поддерживает.' : '');
+  return '<h2>Настройки съёмки</h2>' +
+    '<p class="muted" style="margin-top:0">Как снимать стол</p>' +
+    '<div class="row" style="gap:8px; margin-bottom:12px">' +
+      '<button class="btn small' + (m === 'app' ? ' primary' : '') + '" data-cam-mode="app">Камера в приложении</button>' +
+      '<button class="btn small' + (m === 'sys' ? ' primary' : '') + '" data-cam-mode="sys">Системная камера телефона</button>' +
+    '</div>' +
+    '<p class="muted">Вспышка при съёмке в приложении</p>' +
+    '<div class="row" style="gap:8px; margin-bottom:12px">' +
+      '<button class="btn small' + (camPrefs.torch ? ' primary' : '') + '" data-cam-torch="1">Включить вспышку</button>' +
+      '<button class="btn small' + (!camPrefs.torch ? ' primary' : '') + '" data-cam-torch="0">Не включать</button>' +
+    '</div>' +
+    '<p class="muted" id="cam-set-note" style="margin-bottom:12px">' + note + '</p>' +
+    '<button class="btn" onclick="closeModal()">Закрыть</button>';
+}
+function openCamSettings(){
+  openModal(camSettingsHtml());
+  const bind = () => {
+    document.querySelectorAll('[data-cam-mode]').forEach(b => b.onclick = () => {
+      camPrefs.mode = b.dataset.camMode === 'sys' ? 'sys' : 'app';
+      camPrefsSave();
+      stageCamStop();
+      keepDealView();
+      openCamSettings();
+    });
+    document.querySelectorAll('[data-cam-torch]').forEach(b => b.onclick = () => {
+      camPrefs.torch = b.dataset.camTorch === '1';
+      camPrefsSave();
+      stageCamStop();
+      keepDealView();
+      openCamSettings();
+    });
+  };
+  bind();
+}
+/* перерисовать раздел раздачи под новой настройкой (модалка настроек остаётся открытой) */
+function keepDealView(){
+  try{ renderDeal(); }catch(e){}
+}
+$('cam-settings-btn').onclick = openCamSettings;
+
 function stageCamStop(){
   if (stageStream){
     stageStream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} });
@@ -4818,6 +4899,7 @@ function stageCamStop(){
 
 async function stageCamStart(){
   if (stageStream || stageStarting || !camAvailable() || !who || isGuest()) return;
+  if (camPrefs.mode === 'sys') return;   // системная камера телефона — поток не нужен
   if ($('modal') && !$('modal').classList.contains('hidden')) return;   // открыта модалка — там своя камера
   if (!$('view-deal') || $('view-deal').classList.contains('hidden')) return;
   const st = $('photo-stage');
@@ -4850,15 +4932,20 @@ async function stageCamStart(){
       tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
     }
     if (caps.torch && $('stage-torch')){
+      camTorchCaps = true;
       const tb = $('stage-torch');
       tb.style.display = '';
       tb.classList.remove('primary');
-      let on = false;
+      let on = !!camPrefs.torch;
+      if (on){ try{ tr.applyConstraints({ advanced: [{ torch: true }] }).catch(() => {}); }catch(e){} }
+      tb.classList.toggle('primary', on);
       tb.onclick = () => {
         on = !on;
         try{ tr.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); }catch(e){}
         tb.classList.toggle('primary', on);
       };
+    } else if (caps.torch === false || (caps.torch === undefined && $('stage-torch'))){
+      camTorchCaps = false;
     }
   }catch(e){}
   try{
@@ -4923,6 +5010,7 @@ async function openHttpPhotoHint(){
   location.href = su + sep + 'cam=1';
 }
 $('btn-photo').onclick = () => {
+  if (camPrefs.mode === 'sys'){ openSystemCamera(); return; }
   if (stageStream){ stageTakeShot(); return; }
   if (camAvailable()) startShoot();
   else openHttpPhotoHint();
