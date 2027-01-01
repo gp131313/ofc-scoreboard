@@ -806,7 +806,7 @@ const $ = id => document.getElementById(id);
 
 'use strict';
 /* версия приложения — ДОЛЖНА совпадать с CACHE в sw.js (от неё зависит автопроверка обновлений) */
-const APP_VERSION = 'ofc-v145';
+const APP_VERSION = 'ofc-v146';
 /* ───────────────────────── оценки комбинаций ───────────────────────── */
 const RANKS = '23456789TJQKA';
 const MAX_SEATS = 8, MIN_SEATS = 2;
@@ -3199,28 +3199,34 @@ function tourAgg(sub, N){
   return agg.filter(a => a.series > 0);
 }
 
+/* зачёт периода — победы в сериях (как в таблице «Игроки»), тай-брейк — очки */
+function tourBetter(b, a){ return (b.wins > a.wins) || (b.wins === a.wins && b.total > a.total); }
+
 function tourWinnerHtml(agg, nm){
-  const max = Math.max(...agg.map(a => a.total));
-  return agg.filter(a => a.total === max).map(a => '🥇 <b style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</b> <b>' +
-    (a.total > 0 ? '+' : '') + a.total + '</b>').join(' · ');
+  const bestW = Math.max(...agg.map(a => a.wins));
+  const top = agg.filter(a => a.wins === bestW);
+  const bestT = Math.max(...top.map(a => a.total));
+  return top.filter(a => a.total === bestT).map(a => '🥇 <b style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</b> <b>' +
+    (a.wins > 0 ? 'побед: ' : '') + (a.wins > 0 ? (Number.isInteger(a.wins) ? a.wins : a.wins.toFixed(1)) : (a.total > 0 ? '+' : '') + a.total) +
+    '</b>' + (a.wins > 0 ? ' <span style="color:var(--dim)">(' + (a.total > 0 ? '+' : '') + a.total + ' очков)</span>' : '')).join(' · ');
 }
 
 function tourTableHtml(agg, nm){
-  const sorted = agg.slice().sort((a, b) => (b.total - a.total) || (b.wins - a.wins) || (a.i - b.i));
-  const placeOf = a => 1 + agg.filter(b => b.total > a.total).length;
+  const sorted = agg.slice().sort((a, b) => (b.wins - a.wins) || (b.total - a.total) || (a.i - b.i));
+  const placeOf = a => 1 + agg.filter(b => tourBetter(b, a)).length;
   const fmtWins = w => Number.isInteger(w) ? String(w) : w.toFixed(1);
   let h = '<div class="tbl-wrap"><table class="stbl"><thead><tr>' +
     '<th><span class="thl">Место</span></th><th><span class="thl">Игрок</span></th>' +
     '<th><span class="thl">Серий</span></th><th><span class="thl">Раундов</span></th>' +
-    '<th><span class="thl">Очки</span></th><th><span class="thl">Победы в сериях</span></th>' +
+    '<th><span class="thl">Победы в сериях</span></th><th><span class="thl">Очки</span></th>' +
     '<th><span class="thl">Лучшая серия</span></th></tr></thead><tbody>';
   sorted.forEach(a => {
     h += '<tr><td class="place">' + medalFor(placeOf(a)) + '</td>' +
       '<td style="color:' + COLORS[a.i] + '">' + escapeHtml(nm(a.i)) + '</td>' +
       '<td class="num">' + a.series + '</td>' +
       '<td class="num">' + a.rounds + '</td>' +
-      '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
       '<td class="num"><b>' + fmtWins(a.wins) + '</b></td>' +
+      '<td class="num"><b>' + (a.total > 0 ? '+' : '') + a.total + '</b></td>' +
       '<td class="num">' + (a.bs === null ? '—' : (a.bs > 0 ? '+' + a.bs : a.bs)) + '</td></tr>';
   });
   return h + '</tbody></table></div>';
@@ -3240,7 +3246,7 @@ function tournamentHtml(series, N, nm){
   const curM = curY + '-' + String(now.getMonth() + 1).padStart(2, '0');
   let h = '<div class="panel"><h2>Турнирные таблицы</h2>' +
     '<p class="muted" style="margin-top:0">Серия относится к году и месяцу, в котором она начата: серия, начатая 31 декабря, а закрытая 1 января в 1:30, идёт в прошлый год. ' +
-    'Новый год и новый месяц начинаются с нуля. В зачёт — сумма очков за серии периода (OFC и Ананас вместе); при равных очках место делится. Закрытые серии и текущая — обе в счёте.</p>';
+    'Новый год и новый месяц начинаются с нуля. Зачёт — число выигранных серий за период (OFC и Ананас вместе), при равенстве — по очкам; при полном равенстве место делится. Закрытые серии и текущая — обе в счёте.</p>';
   const yearKeys = Object.keys(years).sort((a, b) => b - a);
   if (yearKeys.indexOf(curY) < 0) yearKeys.unshift(curY);
   h += '<h3 style="margin:14px 0 6px">Годы</h3>';
